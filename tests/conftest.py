@@ -59,3 +59,13 @@ def no_tracing(monkeypatch):
     # A local .env may enable LangSmith tracing; tests must stay offline and deterministic.
     for key in ("LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2"):
         monkeypatch.delenv(key, raising=False)
+
+
+@pytest.fixture(scope="session")
+async def db_pool():
+    """Shared async pool for tests that hit the seeded Postgres database."""
+    from music_support.db.pool import close_pool, open_pool
+
+    pool = await open_pool()
+    yield pool
+    await close_pool()

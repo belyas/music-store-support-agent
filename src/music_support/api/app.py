@@ -24,6 +24,7 @@ from redis.asyncio import Redis
 from music_support.agent.builder import build_support_agent
 from music_support.agent.classifier import TicketClassification, build_classifier
 from music_support.config import get_settings
+from music_support.db.pool import close_pool, open_pool
 from music_support.redis_ops import rate_limit
 
 logger = logging.getLogger(__name__)
@@ -68,17 +69,22 @@ def create_app(
     agent_factory: Callable[[], Any] = build_support_agent,
     redis_factory: Callable[[], Redis] = default_redis,
     classifier_factory: Callable[[], Any] = build_classifier,
+    use_database: bool = True,
 ) -> FastAPI:
     """Build the app. Tests pass their own factories (scripted model, fake Redis)."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        if use_database:
+            await open_pool()
         # Build the agent once at startup, not per request: compiling the graph is not free.
         app.state.agent = agent_factory()
         app.state.classifier = classifier_factory()
         app.state.redis = redis_factory()
         yield
         await app.state.redis.aclose()
+        if use_database:
+            await close_pool()
 
     app = FastAPI(title="Chinook Music Support", lifespan=lifespan)
 

@@ -16,6 +16,7 @@ def client_with(*replies, triage: dict | None = TRIAGE) -> TestClient:
             agent_factory=lambda: build_support_agent(scripted(*replies)),
             redis_factory=lambda: fakeredis.aioredis.FakeRedis(decode_responses=True),
             classifier_factory=lambda: build_classifier(scripted(*triages)),
+            use_database=False,
         )
     )
 
