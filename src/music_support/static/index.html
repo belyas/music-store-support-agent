@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chinook Music Support</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo" aria-hidden="true">♪</span> Chinook Music <span class="muted">Support</span></div>
+  </header>
+
+  <main class="chat" id="chat">
+    <ol class="messages" id="messages" aria-live="polite">
+      <li class="msg bot">Hi, I'm Riff. Ask me about your orders, our catalog or store policies.</li>
+    </ol>
+
+    <form class="composer" id="composer">
+      <label class="visually-hidden" for="input">Message</label>
+      <textarea id="input" rows="1" placeholder="Type your message…" required></textarea>
+      <button type="submit" id="send">Send</button>
+    </form>
+  </main>
+
+  <script src="/static/chat.js"></script>
+</body>
+</html>

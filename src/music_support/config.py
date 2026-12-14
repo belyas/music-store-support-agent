@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 class Settings:
     database_url: str
     redis_url: str
+    model: str
 
 
 @lru_cache(maxsize=1)
@@ -21,4 +22,6 @@ def get_settings() -> Settings:
     return Settings(
         database_url=os.getenv("DATABASE_URL", "postgresql://localhost/music_support"),
         redis_url=os.getenv("REDIS_URL", "redis://localhost:6379/0"),
+        # Any "provider:model" string init_chat_model understands.
+        model=os.getenv("LC_MODEL", "google_genai:gemini-3.5-flash-lite"),
     )

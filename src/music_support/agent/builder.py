@@ -1,0 +1,15 @@
+"""Assemble the support agent from its model, prompt and (later) tools and middleware."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from langchain.agents import create_agent
+from langchain_core.language_models import BaseChatModel
+
+from music_support.agent.prompts import SUPPORT_PROMPT
+from music_support.llm import get_chat_model
+
+
+def build_support_agent(model: BaseChatModel | None = None) -> Any:
+    return create_agent(model=model or get_chat_model(), system_prompt=SUPPORT_PROMPT)
