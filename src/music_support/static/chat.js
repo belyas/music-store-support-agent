@@ -68,11 +68,67 @@ async function loadHistory() {
   }
 }
 
-newChat.addEventListener("click", () => {
+function startNewChat() {
   threadId = null;
   localStorage.removeItem("threadId");
   messages.replaceChildren(greeting.cloneNode(true));
+}
+
+newChat.addEventListener("click", () => {
+  startNewChat();
   input.focus();
 });
 
-loadHistory();
+// ---- sign in / sign out
+const who = document.getElementById("who");
+const signIn = document.getElementById("sign-in");
+const signOut = document.getElementById("sign-out");
+const dialog = document.getElementById("login-dialog");
+const loginForm = document.getElementById("login-form");
+const loginError = document.getElementById("login-error");
+
+function showUser(me) {
+  const signedIn = me.role !== "guest";
+  who.textContent = signedIn ? `${me.name}${me.role === "rep" ? " (support rep)" : ""}` : "";
+  signIn.hidden = signedIn;
+  signOut.hidden = !signedIn;
+}
+
+signIn.addEventListener("click", () => {
+  loginError.textContent = "";
+  dialog.showModal();
+});
+document.getElementById("login-cancel").addEventListener("click", () => dialog.close());
+
+loginForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = new FormData(loginForm);
+  try {
+    const me = await api("/api/auth/login", {
+      email: form.get("email"),
+      account_number: Number(form.get("account_number")),
+    });
+    dialog.close();
+    loginForm.reset();
+    showUser(me);
+    // Chats belong to whoever started them, so signing in starts a fresh one.
+    startNewChat();
+    addMessage(`Welcome back, ${me.name.split(" ")[0]}! How can I help with your account?`, "bot");
+  } catch (error) {
+    loginError.textContent = error.message;
+  }
+});
+
+signOut.addEventListener("click", async () => {
+  await fetch("/api/auth/logout", { method: "POST" });
+  showUser({ role: "guest" });
+  startNewChat();
+});
+
+async function init() {
+  const me = await (await fetch("/api/auth/me")).json();
+  showUser(me);
+  await loadHistory();
+}
+
+init();

@@ -9,8 +9,27 @@
 <body>
   <header class="topbar">
     <div class="brand"><span class="logo" aria-hidden="true">♪</span> Chinook Music <span class="muted">Support</span></div>
-    <button type="button" class="btn secondary" id="new-chat">New chat</button>
+    <div class="actions">
+      <span class="who" id="who"></span>
+      <button type="button" class="btn secondary" id="new-chat">New chat</button>
+      <button type="button" class="btn" id="sign-in">Sign in</button>
+      <button type="button" class="btn secondary" id="sign-out" hidden>Sign out</button>
+    </div>
   </header>
+
+  <dialog id="login-dialog" aria-labelledby="login-title">
+    <form method="dialog" id="login-form" class="login">
+      <h2 id="login-title">Sign in</h2>
+      <p class="muted">Use the email and account number from your order confirmation.</p>
+      <label>Email <input type="email" name="email" autocomplete="email" required></label>
+      <label>Account number <input type="number" name="account_number" min="1" inputmode="numeric" required></label>
+      <p class="form-error" id="login-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn secondary" id="login-cancel">Cancel</button>
+        <button type="submit" class="btn">Sign in</button>
+      </div>
+    </form>
+  </dialog>
 
   <main class="chat" id="chat">
     <ol class="messages" id="messages" aria-live="polite">

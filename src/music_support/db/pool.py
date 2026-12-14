@@ -34,6 +34,10 @@ async def open_pool(database_url: str | None = None) -> AsyncConnectionPool:
     return _pool
 
 
+def is_open() -> bool:
+    return _pool is not None
+
+
 def get_pool() -> AsyncConnectionPool:
     if _pool is None:
         raise RuntimeError("Database pool is not open; call open_pool() first")
