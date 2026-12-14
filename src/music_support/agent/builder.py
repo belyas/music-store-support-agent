@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from langchain.agents import create_agent
+from langchain.tools import BaseTool
 from langchain_core.language_models import BaseChatModel
 
 from music_support.agent.classifier import build_classifier
@@ -24,12 +26,21 @@ def build_support_agent(
     model: BaseChatModel | None = None,
     checkpointer: Any = None,
     classifier: Any = None,
+    extra_tools: Sequence[BaseTool] = (),
 ) -> Any:
     """``checkpointer`` stores every conversation turn so a thread can continue later.
-    ``classifier`` triages each customer message (defaults to the structured-output one)."""
+    ``classifier`` triages each customer message (defaults to the structured-output one).
+    ``extra_tools`` are loaded at startup, e.g. the ticket tools from the MCP server."""
     return create_agent(
         model=model or get_chat_model(),
-        tools=[*CATALOG_TOOLS, *ACCOUNT_TOOLS, search_policies, music_web_search, request_human_agent],
+        tools=[
+            *CATALOG_TOOLS,
+            *ACCOUNT_TOOLS,
+            search_policies,
+            music_web_search,
+            request_human_agent,
+            *extra_tools,
+        ],
         system_prompt=SUPPORT_PROMPT,
         checkpointer=checkpointer,
         # Each request passes a SupportContext (who is signed in) via `context=`.

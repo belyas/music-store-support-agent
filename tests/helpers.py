@@ -21,15 +21,20 @@ def fake_classifier(triage: dict | None = TRIAGE):
     return build_classifier(scripted(*triages))
 
 
-def make_app(*replies, triage: dict | None = TRIAGE, use_database: bool = False, **factories):
+def make_app(
+    *replies, triage: dict | None = TRIAGE, use_database: bool = False, use_mcp: bool = False, **factories
+):
     factories.setdefault(
         "agent_factory",
-        lambda: build_support_agent(
-            scripted(*replies), checkpointer=InMemorySaver(), classifier=fake_classifier(triage)
+        lambda extra_tools: build_support_agent(
+            scripted(*replies),
+            checkpointer=InMemorySaver(),
+            classifier=fake_classifier(triage),
+            extra_tools=extra_tools,
         ),
     )
     factories.setdefault("redis_factory", lambda: fakeredis.aioredis.FakeRedis(decode_responses=True))
-    return create_app(use_database=use_database, **factories)
+    return create_app(use_database=use_database, use_mcp=use_mcp, **factories)
 
 
 @asynccontextmanager

@@ -17,5 +17,7 @@ How you work:
 - For background on artists or albums (biography, history, similar artists), use
   music_web_search. When recommending music, check the catalog so you only suggest
   what the store actually sells.
-- If the customer asks for a person, or you cannot help, call request_human_agent.
+- If the customer asks for a person, or you cannot help, call request_human_agent and
+  open a ticket with create_ticket (clear subject, all details), then give them the
+  ticket number. Use list_my_tickets / add_ticket_note for existing tickets.
 """

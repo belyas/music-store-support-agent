@@ -11,7 +11,7 @@ import hashlib
 import logging
 import uuid
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
@@ -30,6 +30,8 @@ from music_support.agent.classifier import TicketClassification
 from music_support.agent.context import SupportContext
 from music_support.config import get_settings
 from music_support.db import pool
+from music_support.db.schema import ensure_app_schema
+from music_support.mcp_tickets.client import open_ticket_tools
 from music_support.redis_ops import rate_limit, sessions
 from music_support.redis_ops.client import set_redis
 
@@ -135,9 +137,9 @@ async def enforce_rate_limit(request: Request, key: str, limit: int) -> None:
 # ---------------------------------------------------------------- app factory
 
 
-def default_agent() -> Any:
+def default_agent(extra_tools: list) -> Any:
     # The checkpointer shares the app's connection pool (opened in the lifespan).
-    return build_support_agent(checkpointer=AsyncPostgresSaver(pool.get_pool()))
+    return build_support_agent(checkpointer=AsyncPostgresSaver(pool.get_pool()), extra_tools=extra_tools)
 
 
 def default_redis() -> Redis:
@@ -145,9 +147,10 @@ def default_redis() -> Redis:
 
 
 def create_app(
-    agent_factory: Callable[[], Any] = default_agent,
+    agent_factory: Callable[[list], Any] = default_agent,
     redis_factory: Callable[[], Redis] = default_redis,
     use_database: bool = True,
+    use_mcp: bool = True,
 ) -> FastAPI:
     """Build the app. Tests pass their own factories (scripted model, fake Redis)."""
 
@@ -157,15 +160,19 @@ def create_app(
         owns_pool = use_database and not pool.is_open()
         if use_database:
             await pool.open_pool()
-            # Creates the checkpoint tables on first run; a no-op afterwards.
+            # Creates the checkpoint and app tables on first run; a no-op afterwards.
             await AsyncPostgresSaver(pool.get_pool()).setup()
-        # Build the agent once at startup, not per request: compiling the graph is not free.
-        app.state.agent = agent_factory()
-        app.state.redis = redis_factory()
-        set_redis(app.state.redis)  # lets tools and the LLM cache reach Redis
-        yield
-        set_redis(None)
-        await app.state.redis.aclose()
+            await ensure_app_schema()
+        # The exit stack keeps the MCP server session open until shutdown.
+        async with AsyncExitStack() as stack:
+            extra_tools = await open_ticket_tools(stack) if use_mcp else []
+            # Build the agent once at startup, not per request: compiling the graph is not free.
+            app.state.agent = agent_factory(extra_tools)
+            app.state.redis = redis_factory()
+            set_redis(app.state.redis)  # lets tools and the LLM cache reach Redis
+            yield
+            set_redis(None)
+            await app.state.redis.aclose()
         if owns_pool:
             await pool.close_pool()
 
