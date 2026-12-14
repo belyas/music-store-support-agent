@@ -2,6 +2,11 @@ const messages = document.getElementById("messages");
 const form = document.getElementById("composer");
 const input = document.getElementById("input");
 const send = document.getElementById("send");
+const newChat = document.getElementById("new-chat");
+const greeting = messages.firstElementChild.cloneNode(true);
+
+// The thread id lives in localStorage so a page reload continues the same chat.
+let threadId = localStorage.getItem("threadId");
 
 function addMessage(text, kind) {
   const item = document.createElement("li");
@@ -32,7 +37,9 @@ form.addEventListener("submit", async (event) => {
   send.disabled = true;
   const typing = addMessage("Riff is typing…", "bot pending");
   try {
-    const data = await api("/api/chat", { message: text });
+    const data = await api("/api/chat", { message: text, thread_id: threadId });
+    threadId = data.thread_id;
+    localStorage.setItem("threadId", threadId);
     typing.remove();
     addMessage(data.reply, "bot");
   } catch (error) {
@@ -51,3 +58,21 @@ input.addEventListener("keydown", (event) => {
     form.requestSubmit();
   }
 });
+
+async function loadHistory() {
+  if (!threadId) return;
+  const response = await fetch(`/api/chat/${encodeURIComponent(threadId)}/history`);
+  if (!response.ok) return;
+  for (const message of await response.json()) {
+    addMessage(message.text, message.role === "user" ? "user" : "bot");
+  }
+}
+
+newChat.addEventListener("click", () => {
+  threadId = null;
+  localStorage.removeItem("threadId");
+  messages.replaceChildren(greeting.cloneNode(true));
+  input.focus();
+});
+
+loadHistory();

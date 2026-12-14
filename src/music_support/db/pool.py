@@ -20,7 +20,14 @@ async def open_pool(database_url: str | None = None) -> AsyncConnectionPool:
             database_url or get_settings().database_url,
             min_size=1,
             max_size=10,
-            kwargs={"row_factory": dict_row},  # rows come back as dicts, ready for JSON
+            kwargs={
+                "row_factory": dict_row,  # rows come back as dicts, ready for JSON
+                # The LangGraph Postgres checkpointer shares this pool and requires both:
+                # autocommit so each checkpoint write is durable on its own, and
+                # prepare_threshold=0 so prepared statements work through pooled connections.
+                "autocommit": True,
+                "prepare_threshold": 0,
+            },
             open=False,
         )
         await _pool.open()

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,14 +18,15 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from langchain.messages import HumanMessage
+from langchain.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
 from music_support.agent.builder import build_support_agent
 from music_support.agent.classifier import TicketClassification, build_classifier
 from music_support.config import get_settings
-from music_support.db.pool import close_pool, open_pool
+from music_support.db.pool import close_pool, get_pool, open_pool
 from music_support.redis_ops import rate_limit
 
 logger = logging.getLogger(__name__)
@@ -34,11 +36,27 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
+    thread_id: str | None = Field(default=None, max_length=64, description="Omit to start a new chat")
 
 
 class ChatResponse(BaseModel):
     reply: str
+    thread_id: str
     ticket: TicketClassification | None = None
+
+
+class HistoryMessage(BaseModel):
+    role: str
+    text: str
+
+
+def default_agent() -> Any:
+    # The checkpointer shares the app's connection pool (opened in the lifespan).
+    return build_support_agent(checkpointer=AsyncPostgresSaver(get_pool()))
+
+
+def thread_config(thread_id: str) -> dict:
+    return {"configurable": {"thread_id": thread_id}}
 
 
 def default_redis() -> Redis:
@@ -66,7 +84,7 @@ async def classify(classifier: Any, message: str) -> TicketClassification | None
 
 
 def create_app(
-    agent_factory: Callable[[], Any] = build_support_agent,
+    agent_factory: Callable[[], Any] = default_agent,
     redis_factory: Callable[[], Redis] = default_redis,
     classifier_factory: Callable[[], Any] = build_classifier,
     use_database: bool = True,
@@ -77,6 +95,8 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if use_database:
             await open_pool()
+            # Creates the checkpoint tables on first run; a no-op afterwards.
+            await AsyncPostgresSaver(get_pool()).setup()
         # Build the agent once at startup, not per request: compiling the graph is not free.
         app.state.agent = agent_factory()
         app.state.classifier = classifier_factory()
@@ -91,12 +111,27 @@ def create_app(
     @app.post("/api/chat", response_model=ChatResponse)
     async def chat(body: ChatRequest, request: Request) -> ChatResponse:
         await enforce_rate_limit(request, f"ip:{request.client.host if request.client else 'unknown'}")
+        thread_id = body.thread_id or uuid.uuid4().hex
+        # Only the new message is sent: the checkpointer reloads the earlier turns of
+        # this thread, so the agent sees the whole conversation.
         # Triage and answer at the same time: the classifier adds no extra wait.
         result, ticket = await asyncio.gather(
-            request.app.state.agent.ainvoke({"messages": [HumanMessage(body.message)]}),
+            request.app.state.agent.ainvoke(
+                {"messages": [HumanMessage(body.message)]}, thread_config(thread_id)
+            ),
             classify(request.app.state.classifier, body.message),
         )
-        return ChatResponse(reply=result["messages"][-1].text, ticket=ticket)
+        return ChatResponse(reply=result["messages"][-1].text, thread_id=thread_id, ticket=ticket)
+
+    @app.get("/api/chat/{thread_id}/history", response_model=list[HistoryMessage])
+    async def history(thread_id: str, request: Request) -> list[HistoryMessage]:
+        state = await request.app.state.agent.aget_state(thread_config(thread_id))
+        # Show only what a person would see: skip tool calls and raw tool output.
+        return [
+            HistoryMessage(role="user" if isinstance(m, HumanMessage) else "assistant", text=m.text)
+            for m in state.values.get("messages", [])
+            if isinstance(m, HumanMessage) or (isinstance(m, AIMessage) and m.text and not m.tool_calls)
+        ]
 
     @app.get("/", include_in_schema=False)
     async def index() -> FileResponse:

@@ -1,5 +1,6 @@
 import fakeredis
 from fastapi.testclient import TestClient
+from langgraph.checkpoint.memory import InMemorySaver
 
 from music_support.agent.builder import build_support_agent
 from music_support.agent.classifier import build_classifier
@@ -13,7 +14,7 @@ def client_with(*replies, triage: dict | None = TRIAGE) -> TestClient:
     triages = [tool_call("TicketClassification", triage) if triage else "not a tool call"] * 10
     return TestClient(
         create_app(
-            agent_factory=lambda: build_support_agent(scripted(*replies)),
+            agent_factory=lambda: build_support_agent(scripted(*replies), checkpointer=InMemorySaver()),
             redis_factory=lambda: fakeredis.aioredis.FakeRedis(decode_responses=True),
             classifier_factory=lambda: build_classifier(scripted(*triages)),
             use_database=False,
@@ -25,14 +26,16 @@ def test_chat_returns_agent_reply():
     with client_with("Hello! How can I help?") as client:
         response = client.post("/api/chat", json={"message": "hi"})
     assert response.status_code == 200
-    assert response.json() == {"reply": "Hello! How can I help?", "ticket": TRIAGE}
+    body = response.json()
+    assert body["reply"] == "Hello! How can I help?" and body["ticket"] == TRIAGE
+    assert body["thread_id"]
 
 
 def test_chat_still_answers_when_triage_fails():
     with client_with("Sure.", triage=None) as client:
         response = client.post("/api/chat", json={"message": "hi"})
     assert response.status_code == 200
-    assert response.json() == {"reply": "Sure.", "ticket": None}
+    assert response.json()["ticket"] is None
 
 
 def test_chat_rejects_empty_message():
@@ -55,3 +58,19 @@ def test_chat_is_rate_limited(settings_env):
         blocked = client.post("/api/chat", json={"message": "c"})
     assert blocked.status_code == 429
     assert int(blocked.headers["Retry-After"]) > 0
+
+
+def test_thread_keeps_conversation_history():
+    with client_with("Nice to meet you, Ana.", "Your name is Ana.") as client:
+        first = client.post("/api/chat", json={"message": "I'm Ana"}).json()
+        thread = first["thread_id"]
+        second = client.post("/api/chat", json={"message": "What's my name?", "thread_id": thread}).json()
+        assert second["thread_id"] == thread
+        history = client.get(f"/api/chat/{thread}/history").json()
+    assert [m["role"] for m in history] == ["user", "assistant", "user", "assistant"]
+    assert history[-1]["text"] == "Your name is Ana."
+
+
+def test_new_chat_starts_empty():
+    with client_with("Hi") as client:
+        assert client.get("/api/chat/unknown-thread/history").json() == []
