@@ -7,6 +7,8 @@ Run with::
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,8 +22,11 @@ from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
 from music_support.agent.builder import build_support_agent
+from music_support.agent.classifier import TicketClassification, build_classifier
 from music_support.config import get_settings
 from music_support.redis_ops import rate_limit
+
+logger = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -32,6 +37,7 @@ class ChatRequest(BaseModel):
 
 class ChatResponse(BaseModel):
     reply: str
+    ticket: TicketClassification | None = None
 
 
 def default_redis() -> Redis:
@@ -49,9 +55,19 @@ async def enforce_rate_limit(request: Request, key: str) -> None:
         ) from exc
 
 
+async def classify(classifier: Any, message: str) -> TicketClassification | None:
+    # Triage is nice to have: a failure here must never break the customer's chat.
+    try:
+        return await classifier.ainvoke({"message": message})
+    except Exception:
+        logger.exception("Ticket classification failed")
+        return None
+
+
 def create_app(
     agent_factory: Callable[[], Any] = build_support_agent,
     redis_factory: Callable[[], Redis] = default_redis,
+    classifier_factory: Callable[[], Any] = build_classifier,
 ) -> FastAPI:
     """Build the app. Tests pass their own factories (scripted model, fake Redis)."""
 
@@ -59,6 +75,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Build the agent once at startup, not per request: compiling the graph is not free.
         app.state.agent = agent_factory()
+        app.state.classifier = classifier_factory()
         app.state.redis = redis_factory()
         yield
         await app.state.redis.aclose()
@@ -68,8 +85,12 @@ def create_app(
     @app.post("/api/chat", response_model=ChatResponse)
     async def chat(body: ChatRequest, request: Request) -> ChatResponse:
         await enforce_rate_limit(request, f"ip:{request.client.host if request.client else 'unknown'}")
-        result = await request.app.state.agent.ainvoke({"messages": [HumanMessage(body.message)]})
-        return ChatResponse(reply=result["messages"][-1].text)
+        # Triage and answer at the same time: the classifier adds no extra wait.
+        result, ticket = await asyncio.gather(
+            request.app.state.agent.ainvoke({"messages": [HumanMessage(body.message)]}),
+            classify(request.app.state.classifier, body.message),
+        )
+        return ChatResponse(reply=result["messages"][-1].text, ticket=ticket)
 
     @app.get("/", include_in_schema=False)
     async def index() -> FileResponse:

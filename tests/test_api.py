@@ -2,15 +2,20 @@ import fakeredis
 from fastapi.testclient import TestClient
 
 from music_support.agent.builder import build_support_agent
+from music_support.agent.classifier import build_classifier
 from music_support.api.app import create_app
-from tests.fakes import scripted
+from tests.fakes import scripted, tool_call
+
+TRIAGE = {"category": "billing", "urgency": "high", "sentiment": "angry", "summary": "Charged twice."}
 
 
-def client_with(*replies) -> TestClient:
+def client_with(*replies, triage: dict | None = TRIAGE) -> TestClient:
+    triages = [tool_call("TicketClassification", triage) if triage else "not a tool call"] * 10
     return TestClient(
         create_app(
             agent_factory=lambda: build_support_agent(scripted(*replies)),
             redis_factory=lambda: fakeredis.aioredis.FakeRedis(decode_responses=True),
+            classifier_factory=lambda: build_classifier(scripted(*triages)),
         )
     )
 
@@ -19,7 +24,14 @@ def test_chat_returns_agent_reply():
     with client_with("Hello! How can I help?") as client:
         response = client.post("/api/chat", json={"message": "hi"})
     assert response.status_code == 200
-    assert response.json() == {"reply": "Hello! How can I help?"}
+    assert response.json() == {"reply": "Hello! How can I help?", "ticket": TRIAGE}
+
+
+def test_chat_still_answers_when_triage_fails():
+    with client_with("Sure.", triage=None) as client:
+        response = client.post("/api/chat", json={"message": "hi"})
+    assert response.status_code == 200
+    assert response.json() == {"reply": "Sure.", "ticket": None}
 
 
 def test_chat_rejects_empty_message():
