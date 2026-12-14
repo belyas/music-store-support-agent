@@ -5,9 +5,11 @@ from __future__ import annotations
 from langchain.tools import tool
 
 from music_support.rag import store
+from music_support.redis_ops.cache import cached
 
 
 @tool
+@cached("policies", ttl_seconds=3600)  # also saves the embedding API call on repeats
 async def search_policies(question: str) -> list[dict]:
     """Search the store's customer policies (refunds, billing, downloads, account,
     privacy, gift cards, support hours). Use it before answering any policy question,

@@ -31,6 +31,7 @@ from music_support.agent.context import SupportContext
 from music_support.config import get_settings
 from music_support.db import pool
 from music_support.redis_ops import rate_limit, sessions
+from music_support.redis_ops.client import set_redis
 
 logger = logging.getLogger(__name__)
 
@@ -161,7 +162,9 @@ def create_app(
         # Build the agent once at startup, not per request: compiling the graph is not free.
         app.state.agent = agent_factory()
         app.state.redis = redis_factory()
+        set_redis(app.state.redis)  # lets tools and the LLM cache reach Redis
         yield
+        set_redis(None)
         await app.state.redis.aclose()
         if owns_pool:
             await pool.close_pool()

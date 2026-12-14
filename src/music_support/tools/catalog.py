@@ -9,8 +9,11 @@ from __future__ import annotations
 from langchain.tools import tool
 
 from music_support.db.pool import fetch_all
+from music_support.redis_ops.cache import cached
 
 MAX_RESULTS = 20
+# The catalog only changes when the store adds music; ten minutes of staleness is fine.
+CATALOG_TTL = 600
 
 
 def format_duration(milliseconds: int) -> str:
@@ -25,6 +28,7 @@ def _with_duration(rows: list[dict]) -> list[dict]:
 
 
 @tool
+@cached("catalog", CATALOG_TTL)
 async def search_catalog(query: str, limit: int = 10) -> list[dict]:
     """Search tracks by track name, album title or artist name. Returns price and duration."""
     rows = await fetch_all(
@@ -46,6 +50,7 @@ async def search_catalog(query: str, limit: int = 10) -> list[dict]:
 
 
 @tool
+@cached("catalog", CATALOG_TTL)
 async def get_album(title: str) -> dict:
     """Get an album's artist, full track list and total price, by album title."""
     rows = await fetch_all(
@@ -74,6 +79,7 @@ async def get_album(title: str) -> dict:
 
 
 @tool
+@cached("catalog", CATALOG_TTL)
 async def best_sellers(genre: str | None = None, limit: int = 10) -> list[dict]:
     """List the best-selling tracks, optionally within one genre (e.g. 'Jazz', 'Rock')."""
     return await fetch_all(
@@ -95,6 +101,7 @@ async def best_sellers(genre: str | None = None, limit: int = 10) -> list[dict]:
 
 
 @tool
+@cached("catalog", CATALOG_TTL)
 async def list_genres() -> list[str]:
     """List every music genre the store sells."""
     return [row["name"] for row in await fetch_all("SELECT name FROM genre ORDER BY name")]
