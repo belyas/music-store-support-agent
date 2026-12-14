@@ -21,6 +21,7 @@ def test_coordinator_delegates_instead_of_holding_data_tools():
         "ask_policy_specialist",
         "issue_refund",
         "send_email",
+        "lookup_customer",
         "request_human_agent",
     }
 

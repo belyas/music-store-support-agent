@@ -15,7 +15,7 @@ from langchain.tools import BaseTool, ToolRuntime, tool
 from langchain_core.language_models import BaseChatModel
 
 from music_support.agent.context import SupportContext
-from music_support.agent.middleware import AuthGatedTools
+from music_support.agent.middleware import RoleBasedAccess
 from music_support.agent.prompts import BILLING_PROMPT, CATALOG_PROMPT, POLICY_PROMPT
 from music_support.tools.account import ACCOUNT_TOOLS
 from music_support.tools.catalog import CATALOG_TOOLS
@@ -34,7 +34,7 @@ def _specialist(model: BaseChatModel, prompt: str, tools: Sequence[BaseTool], mi
 
 
 def build_billing_agent(model: BaseChatModel) -> Any:
-    return _specialist(model, BILLING_PROMPT, ACCOUNT_TOOLS, middleware=[AuthGatedTools()])
+    return _specialist(model, BILLING_PROMPT, ACCOUNT_TOOLS, middleware=[RoleBasedAccess()])
 
 
 def build_catalog_agent(model: BaseChatModel) -> Any:

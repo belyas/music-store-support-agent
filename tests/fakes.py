@@ -9,14 +9,24 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
 
 class ScriptedModel(GenericFakeChatModel):
-    """Replays scripted replies in order and accepts tool binding."""
+    """Replays scripted replies in order, and records what each model call was given."""
+
+    # Per call: the tool names offered and the messages sent (system prompt first).
+    calls: list[dict] = []
 
     def bind_tools(self, tools, **kwargs):
+        self._tools = [getattr(t, "name", None) or getattr(t, "__name__", "") for t in tools]
         return self
+
+    def _generate(self, messages, *args, **kwargs):
+        self.calls.append({"tools": getattr(self, "_tools", []), "messages": messages})
+        return super()._generate(messages, *args, **kwargs)
 
 
 def scripted(*replies: AIMessage | str) -> ScriptedModel:
-    return ScriptedModel(messages=iter([AIMessage(r) if isinstance(r, str) else r for r in replies]))
+    return ScriptedModel(
+        messages=iter([AIMessage(r) if isinstance(r, str) else r for r in replies]), calls=[]
+    )
 
 
 def tool_call(name: str, args: dict | None = None, call_id: str = "call_1") -> AIMessage:

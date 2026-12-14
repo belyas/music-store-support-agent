@@ -12,13 +12,14 @@ from langchain_core.language_models import BaseChatModel
 
 from music_support.agent.classifier import build_classifier
 from music_support.agent.context import SupportContext
-from music_support.agent.middleware import TriageMiddleware
+from music_support.agent.middleware import RoleBasedAccess, TriageMiddleware
 from music_support.agent.prompts import COORDINATOR_PROMPT
 from music_support.agent.specialists import build_specialist_tools
 from music_support.agent.state import SupportState
 from music_support.llm import get_chat_model
 from music_support.tools.actions import ACTION_TOOLS
 from music_support.tools.escalation import request_human_agent
+from music_support.tools.staff import STAFF_TOOLS
 
 
 def build_support_agent(
@@ -38,6 +39,7 @@ def build_support_agent(
         tools=[
             *build_specialist_tools(specialist_model or model),
             *ACTION_TOOLS,
+            *STAFF_TOOLS,
             request_human_agent,
             *extra_tools,
         ],
@@ -48,6 +50,8 @@ def build_support_agent(
         state_schema=SupportState,
         middleware=[
             TriageMiddleware(classifier or build_classifier()),
+            # Tools and prompt per role: guest, customer or support rep.
+            RoleBasedAccess(adapt_prompt=True),
             # Pause before refunds and emails. The graph stops with an interrupt and
             # its state is checkpointed; a support rep later resumes the same thread
             # with approve / edit / reject (see api/staff.py).

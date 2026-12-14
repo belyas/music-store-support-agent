@@ -12,47 +12,91 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
-from langchain.messages import HumanMessage
+from langchain.messages import HumanMessage, SystemMessage
 from langchain.tools import BaseTool
 from langgraph.runtime import Runtime
 
-from music_support.agent.context import SupportContext
+from music_support.agent.context import Role, SupportContext
 from music_support.agent.state import SupportState
 from music_support.tools.account import ACCOUNT_TOOLS
 
 logger = logging.getLogger(__name__)
 
-ACCOUNT_TOOL_NAMES = {t.name for t in ACCOUNT_TOOLS}
+# Who may be offered each tool. Tools not listed here are offered to everyone.
+TOOL_ROLES: dict[str, set[Role]] = {
+    **{t.name: {"customer"} for t in ACCOUNT_TOOLS},
+    "ask_billing_specialist": {"customer"},
+    "issue_refund": {"customer"},
+    "send_email": {"customer"},
+    "lookup_customer": {"rep"},
+    # Reps don't escalate to themselves or open customer tickets from the chat.
+    "request_human_agent": {"guest", "customer"},
+    "create_ticket": {"guest", "customer"},
+    "add_ticket_note": {"guest", "customer"},
+    "list_my_tickets": {"guest", "customer"},
+}
+
+ROLE_PROMPTS: dict[Role, str] = {
+    "guest": (
+        "The user is not signed in. For anything about their orders, invoices or refunds, "
+        "ask them to sign in first (top right of the page)."
+    ),
+    "customer": "The user is signed in as the customer {name}. Address them by first name.",
+    "rep": (
+        "The user is {name}, a Chinook support rep, not a customer. Be brief and factual, "
+        "skip the pleasantries, and use lookup_customer to find customer records."
+    ),
+}
+
+
+def _role(context: SupportContext | None) -> Role:
+    # A "customer" without an id is treated as a guest, like the tools do.
+    if context is None or (context.role == "customer" and not context.is_customer):
+        return "guest"
+    return context.role
 
 
 def visible_tools(tools: list[BaseTool], context: SupportContext | None) -> list[BaseTool]:
-    """Guests don't see account tools; signed-in customers see everything."""
-    if context is not None and context.is_customer:
-        return tools
-    return [t for t in tools if t.name not in ACCOUNT_TOOL_NAMES]
+    role = _role(context)
+    return [t for t in tools if role in TOOL_ROLES.get(t.name, {role})]
 
 
-class AuthGatedTools(AgentMiddleware):
-    """Only offer account tools to a signed-in customer.
+def role_prompt(base: SystemMessage | None, context: SupportContext | None) -> SystemMessage:
+    """Append a section about who the agent is talking to, to the agent's own prompt."""
+    context = context or SupportContext()
+    section = ROLE_PROMPTS[_role(context)].format(name=context.name)
+    return SystemMessage(f"{base.text}\n\nWho you are talking to:\n{section}" if base else section)
 
-    Hiding tools keeps the model from trying them; it is not the security
-    boundary. The account tools check ``runtime.context`` themselves, so a
-    hallucinated call still gets "not signed in".
+
+class RoleBasedAccess(AgentMiddleware):
+    """Change the tools (and optionally the prompt) to fit who is signed in.
+
+    Runs before every model call, so a user who signs in mid-conversation gets
+    the new tools on their next message. Hiding tools keeps the model from
+    trying them; it is not the security boundary: every sensitive tool checks
+    ``runtime.context`` itself.
     """
 
-    @staticmethod
-    def _gate(request: ModelRequest) -> ModelRequest:
-        return request.override(tools=visible_tools(request.tools, request.runtime.context))
+    def __init__(self, adapt_prompt: bool = False) -> None:
+        super().__init__()
+        self.adapt_prompt = adapt_prompt
+
+    def _adapt(self, request: ModelRequest) -> ModelRequest:
+        context = request.runtime.context
+        changes: dict[str, Any] = {"tools": visible_tools(request.tools, context)}
+        if self.adapt_prompt:
+            changes["system_message"] = role_prompt(request.system_message, context)
+        return request.override(**changes)
 
     def wrap_model_call(
         self, request: ModelRequest, handler: Callable[[ModelRequest], ModelResponse]
     ) -> ModelResponse:
-        return handler(self._gate(request))
+        return handler(self._adapt(request))
 
     async def awrap_model_call(
         self, request: ModelRequest, handler: Callable[[ModelRequest], Awaitable[ModelResponse]]
     ) -> ModelResponse:
-        return await handler(self._gate(request))
+        return await handler(self._adapt(request))
 
 
 def latest_user_text(state: SupportState) -> str | None:
