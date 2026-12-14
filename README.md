@@ -9,4 +9,5 @@ LangChain, LangGraph, PostgreSQL + pgvector and Redis.
 uv sync
 cp .env.example .env
 uv run python -m music_support.db.seed   # load the Chinook store data into Postgres
+uv run python -m music_support.rag.ingest  # embed the policy handbook into pgvector
 ```

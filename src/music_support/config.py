@@ -15,6 +15,7 @@ class Settings:
     redis_url: str
     model: str
     rate_limit_per_minute: int
+    embedding_model: str
 
 
 @lru_cache(maxsize=1)
@@ -26,4 +27,5 @@ def get_settings() -> Settings:
         # Any "provider:model" string init_chat_model understands.
         model=os.getenv("LC_MODEL", "google_genai:gemini-3.5-flash-lite"),
         rate_limit_per_minute=int(os.getenv("RATE_LIMIT_PER_MINUTE", "20")),
+        embedding_model=os.getenv("EMBEDDING_MODEL", "gemini-embedding-001"),
     )
