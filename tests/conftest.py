@@ -1,5 +1,9 @@
+import uuid
+
+import fakeredis
 import psycopg
 import pytest
+import redis
 
 from music_support.config import get_settings
 
@@ -15,6 +19,39 @@ def _postgres_available() -> bool:
 # Tests marked `needs_postgres` run against the seeded database and are skipped
 # (not failed) when no Postgres is reachable, so pure unit tests always run.
 needs_postgres = pytest.mark.skipif(not _postgres_available(), reason="PostgreSQL not reachable")
+
+
+def _redis_available() -> bool:
+    try:
+        return redis.Redis.from_url(get_settings().redis_url, socket_timeout=2).ping()
+    except redis.RedisError:
+        return False
+
+
+needs_redis = pytest.mark.skipif(not _redis_available(), reason="Redis not reachable")
+
+
+@pytest.fixture
+def fake_redis():
+    return fakeredis.aioredis.FakeRedis(decode_responses=True)
+
+
+@pytest.fixture
+def unique_key() -> str:
+    return f"test:{uuid.uuid4().hex}"
+
+
+@pytest.fixture
+def settings_env(monkeypatch):
+    """Override settings through env vars, e.g. ``settings_env(RATE_LIMIT_PER_MINUTE="2")``."""
+
+    def apply(**values: str) -> None:
+        for key, value in values.items():
+            monkeypatch.setenv(key, value)
+        get_settings.cache_clear()
+
+    yield apply
+    get_settings.cache_clear()
 
 
 @pytest.fixture(autouse=True)

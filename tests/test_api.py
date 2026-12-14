@@ -1,3 +1,4 @@
+import fakeredis
 from fastapi.testclient import TestClient
 
 from music_support.agent.builder import build_support_agent
@@ -6,7 +7,12 @@ from tests.fakes import scripted
 
 
 def client_with(*replies) -> TestClient:
-    return TestClient(create_app(agent_factory=lambda: build_support_agent(scripted(*replies))))
+    return TestClient(
+        create_app(
+            agent_factory=lambda: build_support_agent(scripted(*replies)),
+            redis_factory=lambda: fakeredis.aioredis.FakeRedis(decode_responses=True),
+        )
+    )
 
 
 def test_chat_returns_agent_reply():
@@ -26,3 +32,13 @@ def test_index_serves_chat_page():
         response = client.get("/")
     assert response.status_code == 200
     assert "Chinook Music" in response.text
+
+
+def test_chat_is_rate_limited(settings_env):
+    settings_env(RATE_LIMIT_PER_MINUTE="2")
+    with client_with("one", "two", "three") as client:
+        assert client.post("/api/chat", json={"message": "a"}).status_code == 200
+        assert client.post("/api/chat", json={"message": "b"}).status_code == 200
+        blocked = client.post("/api/chat", json={"message": "c"})
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) > 0

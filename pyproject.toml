@@ -13,6 +13,7 @@ dependencies = [
     "langgraph>=1.0.3",
     "psycopg[binary,pool]>=3.2",
     "python-dotenv>=1.2",
+    "redis>=6.4",
     "uvicorn[standard]>=0.38",
 ]
 
@@ -39,6 +40,7 @@ ignore = ["E501"]
 
 [dependency-groups]
 dev = [
+    "fakeredis>=2.32",
     "httpx>=0.28",
     "pytest>=8.4",
     "pytest-asyncio>=1.2",
