@@ -15,13 +15,20 @@ from tests.fakes import scripted, tool_call
 TRIAGE = {"category": "billing", "urgency": "high", "sentiment": "angry", "summary": "Charged twice."}
 
 
-def make_app(*replies, triage: dict | None = TRIAGE, use_database: bool = False, **factories):
+def fake_classifier(triage: dict | None = TRIAGE):
+    """Classifier on a scripted model; ``None`` makes every classification fail."""
     triages = [tool_call("TicketClassification", triage) if triage else "not a tool call"] * 20
+    return build_classifier(scripted(*triages))
+
+
+def make_app(*replies, triage: dict | None = TRIAGE, use_database: bool = False, **factories):
     factories.setdefault(
-        "agent_factory", lambda: build_support_agent(scripted(*replies), checkpointer=InMemorySaver())
+        "agent_factory",
+        lambda: build_support_agent(
+            scripted(*replies), checkpointer=InMemorySaver(), classifier=fake_classifier(triage)
+        ),
     )
     factories.setdefault("redis_factory", lambda: fakeredis.aioredis.FakeRedis(decode_responses=True))
-    factories.setdefault("classifier_factory", lambda: build_classifier(scripted(*triages)))
     return create_app(use_database=use_database, **factories)
 
 

@@ -7,7 +7,6 @@ Run with::
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import logging
 import uuid
@@ -27,7 +26,7 @@ from redis.asyncio import Redis
 
 from music_support import auth
 from music_support.agent.builder import build_support_agent
-from music_support.agent.classifier import TicketClassification, build_classifier
+from music_support.agent.classifier import TicketClassification
 from music_support.agent.context import SupportContext
 from music_support.config import get_settings
 from music_support.db import pool
@@ -52,6 +51,7 @@ class ChatResponse(BaseModel):
     reply: str
     thread_id: str
     ticket: TicketClassification | None = None
+    escalated: bool = False
 
 
 class HistoryMessage(BaseModel):
@@ -143,19 +143,9 @@ def default_redis() -> Redis:
     return Redis.from_url(get_settings().redis_url, decode_responses=True)
 
 
-async def classify(classifier: Any, message: str) -> TicketClassification | None:
-    # Triage is nice to have: a failure here must never break the customer's chat.
-    try:
-        return await classifier.ainvoke({"message": message})
-    except Exception:
-        logger.exception("Ticket classification failed")
-        return None
-
-
 def create_app(
     agent_factory: Callable[[], Any] = default_agent,
     redis_factory: Callable[[], Redis] = default_redis,
-    classifier_factory: Callable[[], Any] = build_classifier,
     use_database: bool = True,
 ) -> FastAPI:
     """Build the app. Tests pass their own factories (scripted model, fake Redis)."""
@@ -170,7 +160,6 @@ def create_app(
             await AsyncPostgresSaver(pool.get_pool()).setup()
         # Build the agent once at startup, not per request: compiling the graph is not free.
         app.state.agent = agent_factory()
-        app.state.classifier = classifier_factory()
         app.state.redis = redis_factory()
         yield
         await app.state.redis.aclose()
@@ -213,16 +202,18 @@ def create_app(
         await enforce_rate_limit(request, f"chat:{session.owner}", get_settings().rate_limit_per_minute)
         thread_id = body.thread_id or uuid.uuid4().hex
         # Only the new message is sent: the checkpointer reloads the earlier turns of
-        # this thread. Triage runs at the same time, so it adds no extra wait.
-        result, ticket = await asyncio.gather(
-            request.app.state.agent.ainvoke(
-                {"messages": [HumanMessage(body.message)]},
-                thread_config(session, thread_id),
-                context=session.context,
-            ),
-            classify(request.app.state.classifier, body.message),
+        # this thread. Triage now happens inside the agent and lands in its state.
+        result = await request.app.state.agent.ainvoke(
+            {"messages": [HumanMessage(body.message)]},
+            thread_config(session, thread_id),
+            context=session.context,
         )
-        return ChatResponse(reply=result["messages"][-1].text, thread_id=thread_id, ticket=ticket)
+        return ChatResponse(
+            reply=result["messages"][-1].text,
+            thread_id=thread_id,
+            ticket=result.get("triage"),
+            escalated="escalation" in result,
+        )
 
     @app.get("/api/chat/{thread_id}/history", response_model=list[HistoryMessage])
     async def history(thread_id: str, request: Request, session: SessionDep) -> list[HistoryMessage]:

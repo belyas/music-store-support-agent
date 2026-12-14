@@ -7,13 +7,20 @@ hook; a middleware with just the sync hook would raise NotImplementedError there
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
+from langchain.messages import HumanMessage
 from langchain.tools import BaseTool
+from langgraph.runtime import Runtime
 
 from music_support.agent.context import SupportContext
+from music_support.agent.state import SupportState
 from music_support.tools.account import ACCOUNT_TOOLS
+
+logger = logging.getLogger(__name__)
 
 ACCOUNT_TOOL_NAMES = {t.name for t in ACCOUNT_TOOLS}
 
@@ -46,3 +53,42 @@ class AuthGatedTools(AgentMiddleware):
         self, request: ModelRequest, handler: Callable[[ModelRequest], Awaitable[ModelResponse]]
     ) -> ModelResponse:
         return await handler(self._gate(request))
+
+
+def latest_user_text(state: SupportState) -> str | None:
+    for message in reversed(state["messages"]):
+        if isinstance(message, HumanMessage):
+            return message.text
+    return None
+
+
+class TriageMiddleware(AgentMiddleware):
+    """Classify the customer's newest message once per turn and keep it in state.
+
+    Runs as ``before_agent`` (once per user turn, before the model/tool loop),
+    not ``before_model`` (which would re-classify after every tool call).
+    """
+
+    state_schema = SupportState  # registers the `triage` / `escalation` keys
+
+    def __init__(self, classifier: Any) -> None:
+        super().__init__()
+        self.classifier = classifier
+
+    def before_agent(self, state: SupportState, runtime: Runtime) -> dict[str, Any] | None:
+        if not (text := latest_user_text(state)):
+            return None
+        try:
+            return {"triage": self.classifier.invoke({"message": text}).model_dump()}
+        except Exception:  # triage is nice to have; never fail the customer's turn
+            logger.exception("Ticket classification failed")
+            return None
+
+    async def abefore_agent(self, state: SupportState, runtime: Runtime) -> dict[str, Any] | None:
+        if not (text := latest_user_text(state)):
+            return None
+        try:
+            return {"triage": (await self.classifier.ainvoke({"message": text})).model_dump()}
+        except Exception:
+            logger.exception("Ticket classification failed")
+            return None

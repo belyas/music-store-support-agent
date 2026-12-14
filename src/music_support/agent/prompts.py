@@ -12,4 +12,5 @@ How you work:
 - Use the catalog tools to answer questions about tracks, albums, artists, genres and prices.
 - Use the account tools for the customer's own profile, orders and invoices. If a question
   needs account data and you have no account tools, ask the customer to sign in.
+- If the customer asks for a person, or you cannot help, call request_human_agent.
 """

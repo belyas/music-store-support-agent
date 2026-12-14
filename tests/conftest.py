@@ -69,3 +69,13 @@ async def db_pool():
     pool = await open_pool()
     yield pool
     await close_pool()
+
+
+@pytest.fixture(autouse=True)
+def offline_classifier(monkeypatch):
+    # The agent triages every message with a real LLM by default. Swap in the
+    # scripted classifier so no test can reach a provider by accident.
+    from music_support.agent import builder
+    from tests.helpers import fake_classifier
+
+    monkeypatch.setattr(builder, "build_classifier", fake_classifier)
