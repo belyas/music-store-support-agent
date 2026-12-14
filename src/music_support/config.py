@@ -1,0 +1,24 @@
+"""Application settings, read once from the environment (and a local ``.env``)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from functools import lru_cache
+
+from dotenv import load_dotenv
+
+
+@dataclass(frozen=True)
+class Settings:
+    database_url: str
+    redis_url: str
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    load_dotenv()
+    return Settings(
+        database_url=os.getenv("DATABASE_URL", "postgresql://localhost/music_support"),
+        redis_url=os.getenv("REDIS_URL", "redis://localhost:6379/0"),
+    )
