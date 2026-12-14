@@ -2,9 +2,9 @@ import json
 
 from langchain.messages import ToolMessage
 
-from music_support.agent.builder import build_support_agent
 from music_support.agent.context import SupportContext
 from music_support.agent.middleware import visible_tools
+from music_support.agent.specialists import build_billing_agent
 from music_support.db.pool import fetch_all
 from music_support.tools.account import ACCOUNT_TOOLS
 from music_support.tools.catalog import CATALOG_TOOLS
@@ -16,7 +16,7 @@ LUIS = SupportContext(role="customer", user_id=1, name="Luís Gonçalves")
 
 async def run_tool(context: SupportContext, name: str, args: dict | None = None):
     """Have a scripted model call one tool, and return what the tool sent back."""
-    agent = build_support_agent(scripted(tool_call(name, args), "done"))
+    agent = build_billing_agent(scripted(tool_call(name, args), "done"))
     result = await agent.ainvoke({"messages": [("user", "go")]}, context=context)
     content = next(m for m in result["messages"] if isinstance(m, ToolMessage)).content
     return json.loads(content) if content.startswith(("{", "[")) else content

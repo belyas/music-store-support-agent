@@ -1,6 +1,6 @@
 from langchain.messages import ToolMessage
 
-from music_support.agent.builder import build_support_agent
+from music_support.agent.specialists import build_catalog_agent
 from music_support.tools.catalog import best_sellers, format_duration, get_album, list_genres, search_catalog
 from tests.conftest import needs_postgres
 from tests.fakes import scripted, tool_call
@@ -53,7 +53,7 @@ async def test_sql_injection_is_just_a_search_term(db_pool):
 @needs_postgres
 async def test_agent_answers_with_catalog_tool(db_pool):
     model = scripted(tool_call("search_catalog", {"query": "Let There Be Rock", "limit": 2}), "Found it!")
-    result = await build_support_agent(model).ainvoke(
+    result = await build_catalog_agent(model).ainvoke(
         {"messages": [("user", "Do you sell Let There Be Rock?")]}
     )
     tool_message = next(m for m in result["messages"] if isinstance(m, ToolMessage))
