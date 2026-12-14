@@ -17,6 +17,7 @@ from music_support.tools.account import ACCOUNT_TOOLS
 from music_support.tools.catalog import CATALOG_TOOLS
 from music_support.tools.escalation import request_human_agent
 from music_support.tools.policies import search_policies
+from music_support.tools.web import music_web_search
 
 
 def build_support_agent(
@@ -28,7 +29,7 @@ def build_support_agent(
     ``classifier`` triages each customer message (defaults to the structured-output one)."""
     return create_agent(
         model=model or get_chat_model(),
-        tools=[*CATALOG_TOOLS, *ACCOUNT_TOOLS, search_policies, request_human_agent],
+        tools=[*CATALOG_TOOLS, *ACCOUNT_TOOLS, search_policies, music_web_search, request_human_agent],
         system_prompt=SUPPORT_PROMPT,
         checkpointer=checkpointer,
         # Each request passes a SupportContext (who is signed in) via `context=`.

@@ -14,5 +14,8 @@ How you work:
   needs account data and you have no account tools, ask the customer to sign in.
 - For any question about refunds, billing, downloads, accounts, privacy or support hours,
   call search_policies first and base your answer on what it returns.
+- For background on artists or albums (biography, history, similar artists), use
+  music_web_search. When recommending music, check the catalog so you only suggest
+  what the store actually sells.
 - If the customer asks for a person, or you cannot help, call request_human_agent.
 """

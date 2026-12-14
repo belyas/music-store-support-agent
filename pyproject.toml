@@ -16,6 +16,7 @@ dependencies = [
     "psycopg[binary,pool]>=3.2",
     "python-dotenv>=1.2",
     "redis>=6.4",
+    "tavily-python>=0.7.13",
     "uvicorn[standard]>=0.38",
 ]
 
