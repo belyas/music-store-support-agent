@@ -47,8 +47,9 @@ async def test_thread_keeps_conversation_history():
         second = await client.post("/api/chat", json={"message": "My name?", "thread_id": thread})
         assert second.json()["thread_id"] == thread
         history = (await client.get(f"/api/chat/{thread}/history")).json()
-    assert [m["role"] for m in history] == ["user", "assistant", "user", "assistant"]
-    assert history[-1]["text"] == "Your name is Ana."
+    assert [m["role"] for m in history["messages"]] == ["user", "assistant", "user", "assistant"]
+    assert history["messages"][-1]["text"] == "Your name is Ana."
+    assert history["pending_approval"] is False
 
 
 async def test_guest_gets_session_cookie():
@@ -63,9 +64,9 @@ async def test_threads_are_private_to_their_session():
     app = make_app("Secret reply")
     async with running(app) as alice, running(app) as mallory:
         thread = (await alice.post("/api/chat", json={"message": "my secret"})).json()["thread_id"]
-        assert len((await alice.get(f"/api/chat/{thread}/history")).json()) == 2
+        assert len((await alice.get(f"/api/chat/{thread}/history")).json()["messages"]) == 2
         # Same thread id, different session: nothing to see.
-        assert (await mallory.get(f"/api/chat/{thread}/history")).json() == []
+        assert (await mallory.get(f"/api/chat/{thread}/history")).json()["messages"] == []
 
 
 @needs_postgres

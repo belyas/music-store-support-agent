@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from langchain.agents import create_agent
+from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain.tools import BaseTool
 from langchain_core.language_models import BaseChatModel
 
@@ -16,6 +17,7 @@ from music_support.agent.prompts import COORDINATOR_PROMPT
 from music_support.agent.specialists import build_specialist_tools
 from music_support.agent.state import SupportState
 from music_support.llm import get_chat_model
+from music_support.tools.actions import ACTION_TOOLS
 from music_support.tools.escalation import request_human_agent
 
 
@@ -33,11 +35,25 @@ def build_support_agent(
     model = model or get_chat_model()
     return create_agent(
         model=model,
-        tools=[*build_specialist_tools(specialist_model or model), request_human_agent, *extra_tools],
+        tools=[
+            *build_specialist_tools(specialist_model or model),
+            *ACTION_TOOLS,
+            request_human_agent,
+            *extra_tools,
+        ],
         system_prompt=COORDINATOR_PROMPT,
         checkpointer=checkpointer,
         # Each request passes a SupportContext (who is signed in) via `context=`.
         context_schema=SupportContext,
         state_schema=SupportState,
-        middleware=[TriageMiddleware(classifier or build_classifier())],
+        middleware=[
+            TriageMiddleware(classifier or build_classifier()),
+            # Pause before refunds and emails. The graph stops with an interrupt and
+            # its state is checkpointed; a support rep later resumes the same thread
+            # with approve / edit / reject (see api/staff.py).
+            HumanInTheLoopMiddleware(
+                interrupt_on={tool.name: True for tool in ACTION_TOOLS},
+                description_prefix="Needs staff approval",
+            ),
+        ],
     )

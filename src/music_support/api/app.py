@@ -7,16 +7,14 @@ Run with::
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from langchain.messages import AIMessage, HumanMessage
@@ -27,18 +25,25 @@ from redis.asyncio import Redis
 from music_support import auth
 from music_support.agent.builder import build_support_agent
 from music_support.agent.classifier import TicketClassification
-from music_support.agent.context import SupportContext
+from music_support.api.deps import (
+    SESSION_COOKIE,
+    SessionDep,
+    enforce_rate_limit,
+    set_session_cookie,
+    thread_key,
+)
+from music_support.api.staff import router as staff_router
+from music_support.api.turns import config_for, is_waiting_for_approval, run_turn
 from music_support.config import get_settings
 from music_support.db import pool
 from music_support.db.schema import ensure_app_schema
 from music_support.mcp_tickets.client import open_ticket_tools
-from music_support.redis_ops import rate_limit, sessions
+from music_support.redis_ops import sessions
 from music_support.redis_ops.client import set_redis
 
 logger = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
-SESSION_COOKIE = "session"
 LOGIN_ATTEMPTS_PER_MINUTE = 10
 
 
@@ -55,11 +60,17 @@ class ChatResponse(BaseModel):
     thread_id: str
     ticket: TicketClassification | None = None
     escalated: bool = False
+    pending_approval: bool = False
 
 
 class HistoryMessage(BaseModel):
     role: str
     text: str
+
+
+class History(BaseModel):
+    messages: list[HistoryMessage]
+    pending_approval: bool
 
 
 class LoginRequest(BaseModel):
@@ -70,68 +81,6 @@ class LoginRequest(BaseModel):
 class Me(BaseModel):
     name: str
     role: str
-
-
-# ---------------------------------------------------------------- sessions
-
-
-@dataclass(frozen=True)
-class Session:
-    token: str
-    context: SupportContext
-
-    @property
-    def owner(self) -> str:
-        """Stable id of whoever owns this session's chat threads."""
-        if self.context.user_id is not None:
-            return f"{self.context.role}:{self.context.user_id}"
-        # Guests are identified by their session. Hash the token so the secret
-        # itself never ends up in thread ids stored in Postgres.
-        return "guest:" + hashlib.sha256(self.token.encode()).hexdigest()[:16]
-
-
-def _set_cookie(request: Request, response: Response, token: str) -> None:
-    response.set_cookie(
-        SESSION_COOKIE,
-        token,
-        max_age=sessions.SESSION_TTL_SECONDS,
-        httponly=True,  # page JavaScript cannot read it, so XSS cannot steal it
-        samesite="lax",  # not sent on cross-site POSTs, which blocks CSRF on the API
-        secure=request.url.scheme == "https",
-    )
-
-
-async def current_session(request: Request, response: Response) -> Session:
-    """The caller's session; a fresh guest session if they have none (or it expired)."""
-    redis = request.app.state.redis
-    token = request.cookies.get(SESSION_COOKIE)
-    context = await sessions.get_session(redis, token)
-    if context is None:
-        context = SupportContext()
-        token = await sessions.create_session(redis, context)
-        _set_cookie(request, response, token)
-    return Session(token=token, context=context)
-
-
-SessionDep = Annotated[Session, Depends(current_session)]
-
-
-def thread_config(session: Session, thread_id: str) -> dict:
-    # The checkpoint key combines the session owner with the client's thread id,
-    # so one user can never load or continue another user's conversation, even
-    # with a guessed or stolen thread id.
-    return {"configurable": {"thread_id": f"{session.owner}:{thread_id}"}}
-
-
-async def enforce_rate_limit(request: Request, key: str, limit: int) -> None:
-    try:
-        await rate_limit.hit(request.app.state.redis, key, limit)
-    except rate_limit.RateLimitExceeded as exc:
-        raise HTTPException(
-            status_code=429,
-            detail="Too many requests. Please wait a moment.",
-            headers={"Retry-After": str(exc.retry_after)},
-        ) from exc
 
 
 # ---------------------------------------------------------------- app factory
@@ -193,7 +142,7 @@ def create_app(
         # Always issue a new token on login (and drop the old one) so a session id
         # handed out before sign-in can't be reused afterwards (session fixation).
         await sessions.delete_session(redis, request.cookies.get(SESSION_COOKIE))
-        _set_cookie(request, response, await sessions.create_session(redis, context))
+        set_session_cookie(request, response, await sessions.create_session(redis, context))
         return Me(name=context.name, role=context.role)
 
     @app.post("/api/auth/logout", status_code=204)
@@ -211,35 +160,48 @@ def create_app(
     async def chat(body: ChatRequest, request: Request, session: SessionDep) -> ChatResponse:
         await enforce_rate_limit(request, f"chat:{session.owner}", get_settings().rate_limit_per_minute)
         thread_id = body.thread_id or uuid.uuid4().hex
-        # Only the new message is sent: the checkpointer reloads the earlier turns of
-        # this thread. Triage now happens inside the agent and lands in its state.
-        result = await request.app.state.agent.ainvoke(
-            {"messages": [HumanMessage(body.message)]},
-            thread_config(session, thread_id),
-            context=session.context,
+        key = thread_key(session, thread_id)
+        agent = request.app.state.agent
+        # A thread paused for approval must not take new input: a new message would
+        # start a fresh run and leave the paused tool call without an answer.
+        if await is_waiting_for_approval(agent, key):
+            raise HTTPException(
+                status_code=409, detail="Please wait: a support rep is reviewing your request."
+            )
+        # Only the new message is sent: the checkpointer reloads the earlier turns.
+        turn = await run_turn(
+            agent, request.app.state.redis, {"messages": [HumanMessage(body.message)]}, key, session.context
         )
         return ChatResponse(
-            reply=result["messages"][-1].text,
+            reply=turn.reply,
             thread_id=thread_id,
-            ticket=result.get("triage"),
-            escalated="escalation" in result,
+            ticket=turn.triage,
+            escalated=turn.escalated,
+            pending_approval=turn.pending_approval,
         )
 
-    @app.get("/api/chat/{thread_id}/history", response_model=list[HistoryMessage])
-    async def history(thread_id: str, request: Request, session: SessionDep) -> list[HistoryMessage]:
-        state = await request.app.state.agent.aget_state(thread_config(session, thread_id))
+    @app.get("/api/chat/{thread_id}/history", response_model=History)
+    async def history(thread_id: str, request: Request, session: SessionDep) -> History:
+        state = await request.app.state.agent.aget_state(config_for(thread_key(session, thread_id)))
         # Show only what a person would see: skip tool calls and raw tool output.
-        return [
+        messages = [
             HistoryMessage(role="user" if isinstance(m, HumanMessage) else "assistant", text=m.text)
             for m in state.values.get("messages", [])
             if isinstance(m, HumanMessage) or (isinstance(m, AIMessage) and m.text and not m.tool_calls)
         ]
+        return History(messages=messages, pending_approval=bool(state.interrupts))
+
+    app.include_router(staff_router)
 
     # ------------------------------------------------------------ pages
 
     @app.get("/", include_in_schema=False)
     async def index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html")
+
+    @app.get("/staff", include_in_schema=False)
+    async def staff_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "staff.html")
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app

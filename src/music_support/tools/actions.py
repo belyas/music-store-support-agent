@@ -1,0 +1,78 @@
+"""Actions with real consequences: refunds and outgoing emails.
+
+The coordinator's HumanInTheLoopMiddleware pauses the agent before either tool
+runs, so a support rep approves, edits or rejects every call. The tools still
+validate everything themselves, because an edited call comes from a person
+typing JSON and must not be trusted blindly either.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+from langchain.tools import ToolRuntime, tool
+from psycopg.errors import UniqueViolation
+
+from music_support.agent.context import SupportContext
+from music_support.db.pool import get_pool
+
+SIGN_IN_REQUIRED = "The customer must be signed in for this action."
+
+
+def _customer_id(runtime: ToolRuntime[SupportContext]) -> int | None:
+    context = runtime.context
+    return context.user_id if context and context.is_customer else None
+
+
+@tool
+async def issue_refund(
+    invoice_id: int, reason: str, runtime: ToolRuntime[SupportContext], amount: float | None = None
+) -> str:
+    """Refund one of the signed-in customer's invoices (full amount unless `amount` is
+    given). Requires staff approval before it runs."""
+    if (customer_id := _customer_id(runtime)) is None:
+        return SIGN_IN_REQUIRED
+    async with get_pool().connection() as conn, conn.transaction():
+        cursor = await conn.execute(
+            # FOR UPDATE locks the invoice row until the refund is written, so two
+            # concurrent approvals can't both pass the checks below.
+            "SELECT total FROM invoice WHERE invoice_id = %s AND customer_id = %s FOR UPDATE",
+            (invoice_id, customer_id),
+        )
+        if (row := await cursor.fetchone()) is None:
+            return f"No invoice {invoice_id} found on this account."
+        total: Decimal = row["total"]
+        refund = Decimal(str(amount)).quantize(Decimal("0.01")) if amount is not None else total
+        if not Decimal("0") < refund <= total:
+            return f"Refund amount must be between 0.01 and the invoice total ({total})."
+        try:
+            await conn.execute(
+                "INSERT INTO refund (invoice_id, customer_id, amount, reason) VALUES (%s, %s, %s, %s)",
+                (invoice_id, customer_id, refund, reason),
+            )
+        except UniqueViolation:  # the UNIQUE(invoice_id) constraint is the final guard
+            return f"Invoice {invoice_id} has already been refunded."
+    return f"Refunded {refund} USD for invoice {invoice_id}. It will appear within 5-10 business days."
+
+
+@tool
+async def send_email(subject: str, body: str, runtime: ToolRuntime[SupportContext]) -> str:
+    """Email the signed-in customer (e.g. a written confirmation). Requires staff approval."""
+    if (customer_id := _customer_id(runtime)) is None:
+        return SIGN_IN_REQUIRED
+    async with get_pool().connection() as conn:
+        # The address always comes from the customer record, never from the model,
+        # so an email can't be redirected to someone else.
+        cursor = await conn.execute(
+            """
+            INSERT INTO outbox_email (customer_id, to_address, subject, body)
+            SELECT customer_id, email, %s, %s FROM customer WHERE customer_id = %s
+            RETURNING to_address
+            """,
+            (subject, body, customer_id),
+        )
+        row = await cursor.fetchone()
+    return f"Email sent to {row['to_address']}."
+
+
+ACTION_TOOLS = [issue_refund, send_email]

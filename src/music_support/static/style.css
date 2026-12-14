@@ -67,3 +67,31 @@ dialog::backdrop { background: rgb(0 0 0 / .6); }
   .chat { padding: .5rem; }
   .msg { max-width: 95%; }
 }
+
+/* ---- staff console */
+.staff { width: 100%; max-width: 60rem; margin: 0 auto; padding: 1.25rem; }
+.staff h1 { font-size: 1.3rem; display: flex; align-items: center; gap: .6rem; }
+.panel { max-width: 26rem; margin: 3rem auto; background: var(--panel); border: 1px solid var(--border); border-radius: 1rem; padding: 1.5rem; }
+.count { background: var(--accent-2); color: #0b1020; border-radius: 99px; padding: .05rem .6rem; font-size: .9rem; }
+.live { font-size: .8rem; padding: .15rem .6rem; border-radius: 99px; border: 1px solid var(--border); color: var(--muted); }
+.live[data-state="live"] { color: var(--accent); border-color: var(--accent); }
+.cards { list-style: none; padding: 0; margin: 0; display: grid; gap: 1rem; }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 1rem; padding: 1rem 1.25rem; }
+.card-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; }
+.badges { display: flex; gap: .35rem; flex-wrap: wrap; flex: 1; }
+.badge { font-size: .75rem; border-radius: 99px; padding: .1rem .55rem; border: 1px solid var(--border); color: var(--muted); }
+.badge.high, .badge.angry { color: var(--danger); border-color: var(--danger); }
+.badge.medium, .badge.frustrated { color: var(--warning); border-color: var(--warning); }
+.summary { margin: .5rem 0 .75rem; }
+.action { border: 1px solid var(--border); border-radius: .75rem; margin: 0 0 .75rem; padding: .75rem; display: grid; gap: .6rem; }
+.action-name { font-weight: 700; padding: 0 .3rem; }
+.choices { display: flex; gap: 1rem; flex-wrap: wrap; }
+.action textarea, .action input[type="text"] {
+  width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85rem;
+  background: var(--bg); border: 1px solid var(--border); border-radius: .5rem; padding: .5rem;
+}
+.action textarea[readonly] { opacity: .75; }
+.args-label, .reason-label { display: grid; gap: .3rem; font-size: .85rem; color: var(--muted); }
+.card-foot { display: flex; align-items: center; justify-content: flex-end; gap: .75rem; }
+.card.done { opacity: .6; }
+.notice { align-self: center; font-size: .9rem; color: var(--warning); border: 1px dashed var(--warning); border-radius: .75rem; padding: .4rem .8rem; }

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chinook Music Support · Staff</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo" aria-hidden="true">♪</span> Chinook Music <span class="muted">Staff console</span></div>
+    <div class="actions">
+      <span class="live" id="live" data-state="offline">offline</span>
+      <span class="who" id="who"></span>
+      <button type="button" class="btn secondary" id="sign-out" hidden>Sign out</button>
+    </div>
+  </header>
+
+  <main class="staff">
+    <section id="signin" class="panel" hidden>
+      <form id="login-form" class="login">
+        <h2>Staff sign in</h2>
+        <p class="muted">Use your Chinook email and employee number.</p>
+        <label>Email <input type="email" name="email" autocomplete="email" required></label>
+        <label>Employee number <input type="number" name="account_number" min="1" inputmode="numeric" required></label>
+        <p class="form-error" id="login-error" role="alert"></p>
+        <div class="dialog-actions"><button type="submit" class="btn">Sign in</button></div>
+      </form>
+    </section>
+
+    <section id="queue" hidden>
+      <h1>Waiting for approval <span class="count" id="count">0</span></h1>
+      <p class="muted" id="empty">Nothing to review. New requests appear here instantly.</p>
+      <ol class="cards" id="cards"></ol>
+    </section>
+  </main>
+
+  <template id="card-template">
+    <li class="card">
+      <header class="card-head">
+        <strong class="customer"></strong>
+        <span class="badges"></span>
+        <time class="muted"></time>
+      </header>
+      <p class="summary muted"></p>
+      <form class="decision">
+        <div class="actions-list"></div>
+        <div class="card-foot">
+          <span class="form-error" role="alert"></span>
+          <button type="submit" class="btn">Submit decision</button>
+        </div>
+      </form>
+    </li>
+  </template>
+
+  <template id="action-template">
+    <fieldset class="action">
+      <legend class="action-name"></legend>
+      <div class="choices">
+        <label><input type="radio" value="approve" checked> Approve</label>
+        <label><input type="radio" value="edit"> Edit</label>
+        <label><input type="radio" value="reject"> Reject</label>
+      </div>
+      <label class="args-label">Arguments (JSON)
+        <textarea class="args" rows="4" spellcheck="false" readonly></textarea>
+      </label>
+      <label class="reason-label" hidden>Reason (shown to the assistant)
+        <input type="text" class="reason" placeholder="e.g. Outside the 14-day refund window">
+      </label>
+    </fieldset>
+  </template>
+
+  <script src="/static/staff.js"></script>
+</body>
+</html>

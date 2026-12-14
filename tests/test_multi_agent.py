@@ -19,6 +19,8 @@ def test_coordinator_delegates_instead_of_holding_data_tools():
         "ask_billing_specialist",
         "ask_catalog_specialist",
         "ask_policy_specialist",
+        "issue_refund",
+        "send_email",
         "request_human_agent",
     }
 

@@ -42,12 +42,15 @@ form.addEventListener("submit", async (event) => {
     localStorage.setItem("threadId", threadId);
     typing.remove();
     addMessage(data.reply, "bot");
+    if (data.pending_approval) waitForApproval();
   } catch (error) {
     typing.remove();
     addMessage(error.message, "error");
   } finally {
-    send.disabled = false;
-    input.focus();
+    if (!waiting) {
+      send.disabled = false;
+      input.focus();
+    }
   }
 });
 
@@ -59,13 +62,47 @@ input.addEventListener("keydown", (event) => {
   }
 });
 
+async function fetchHistory() {
+  const response = await fetch(`/api/chat/${encodeURIComponent(threadId)}/history`);
+  return response.ok ? response.json() : null;
+}
+
+function renderHistory(history) {
+  messages.replaceChildren(greeting.cloneNode(true));
+  for (const message of history.messages) addMessage(message.text, message.role === "user" ? "user" : "bot");
+}
+
 async function loadHistory() {
   if (!threadId) return;
-  const response = await fetch(`/api/chat/${encodeURIComponent(threadId)}/history`);
-  if (!response.ok) return;
-  for (const message of await response.json()) {
-    addMessage(message.text, message.role === "user" ? "user" : "bot");
-  }
+  const history = await fetchHistory();
+  if (!history) return;
+  renderHistory(history);
+  if (history.pending_approval) waitForApproval();
+}
+
+// While a refund or email waits for a support rep, the thread is locked. Poll
+// every few seconds and show the assistant's answer once the rep has decided.
+let waiting = null;
+function waitForApproval() {
+  if (waiting) return;
+  const notice = addMessage("Waiting for a support rep to review your request…", "notice");
+  input.disabled = send.disabled = true;
+  const pollingThread = threadId;
+  waiting = setInterval(async () => {
+    if (threadId !== pollingThread) return stopWaiting(notice); // user started a new chat
+    const history = await fetchHistory();
+    if (history && !history.pending_approval) {
+      stopWaiting(notice);
+      renderHistory(history);
+    }
+  }, 3000);
+}
+
+function stopWaiting(notice) {
+  clearInterval(waiting);
+  waiting = null;
+  notice.remove();
+  input.disabled = send.disabled = false;
 }
 
 function startNewChat() {

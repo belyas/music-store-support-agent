@@ -31,6 +31,26 @@ APP_SCHEMA = [
         created_at timestamptz NOT NULL DEFAULT now()
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS refund (
+        refund_id   integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        invoice_id  integer NOT NULL UNIQUE REFERENCES invoice (invoice_id),  -- one refund per invoice
+        customer_id integer NOT NULL REFERENCES customer (customer_id),
+        amount      numeric(10, 2) NOT NULL CHECK (amount > 0),
+        reason      text NOT NULL,
+        created_at  timestamptz NOT NULL DEFAULT now()
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS outbox_email (
+        email_id    integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        customer_id integer NOT NULL REFERENCES customer (customer_id),
+        to_address  text NOT NULL,
+        subject     text NOT NULL,
+        body        text NOT NULL,
+        created_at  timestamptz NOT NULL DEFAULT now()
+    )
+    """,
 ]
 
 
