@@ -12,10 +12,11 @@ from langchain_core.language_models import BaseChatModel
 
 from music_support.agent.classifier import build_classifier
 from music_support.agent.context import SupportContext
-from music_support.agent.middleware import RoleBasedAccess, TriageMiddleware
+from music_support.agent.middleware import ModelRouter, RoleBasedAccess, TriageMiddleware
 from music_support.agent.prompts import COORDINATOR_PROMPT
 from music_support.agent.specialists import build_specialist_tools
 from music_support.agent.state import SupportState
+from music_support.config import get_settings
 from music_support.llm import get_chat_model
 from music_support.tools.actions import ACTION_TOOLS
 from music_support.tools.escalation import request_human_agent
@@ -28,11 +29,16 @@ def build_support_agent(
     classifier: Any = None,
     extra_tools: Sequence[BaseTool] = (),
     specialist_model: BaseChatModel | None = None,
+    strong_model: BaseChatModel | None = None,
 ) -> Any:
     """``checkpointer`` stores every conversation turn so a thread can continue later.
     ``classifier`` triages each customer message (defaults to the structured-output one).
     ``extra_tools`` are loaded at startup, e.g. the ticket tools from the MCP server.
-    ``specialist_model`` defaults to ``model``."""
+    ``specialist_model`` defaults to ``model``. ``strong_model`` takes over for angry,
+    urgent or long conversations (defaults to LC_STRONG_MODEL, or ``model`` when a
+    model is passed in, as tests do)."""
+    if strong_model is None:
+        strong_model = model or get_chat_model(get_settings().strong_model)
     model = model or get_chat_model()
     return create_agent(
         model=model,
@@ -52,6 +58,7 @@ def build_support_agent(
             TriageMiddleware(classifier or build_classifier()),
             # Tools and prompt per role: guest, customer or support rep.
             RoleBasedAccess(adapt_prompt=True),
+            ModelRouter(strong_model),
             # Pause before refunds and emails. The graph stops with an interrupt and
             # its state is checkpointed; a support rep later resumes the same thread
             # with approve / edit / reject (see api/staff.py).

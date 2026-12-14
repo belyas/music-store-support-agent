@@ -14,6 +14,7 @@ from typing import Any
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
 from langchain.messages import HumanMessage, SystemMessage
 from langchain.tools import BaseTool
+from langchain_core.language_models import BaseChatModel
 from langgraph.runtime import Runtime
 
 from music_support.agent.context import Role, SupportContext
@@ -136,3 +137,43 @@ class TriageMiddleware(AgentMiddleware):
         except Exception:
             logger.exception("Ticket classification failed")
             return None
+
+
+def needs_strong_model(state: SupportState, max_messages: int) -> bool:
+    """Angry or urgent customers, and long threads, get the stronger model."""
+    triage = state.get("triage") or {}
+    return (
+        triage.get("sentiment") == "angry"
+        or triage.get("urgency") == "high"
+        or len(state["messages"]) > max_messages
+    )
+
+
+class ModelRouter(AgentMiddleware):
+    """Pick the model per call: a cheap fast one by default, a stronger one when it matters.
+
+    Reads the triage that TriageMiddleware wrote earlier in the same turn, so
+    the switch happens on the very message where the customer got angry.
+    """
+
+    def __init__(self, strong_model: BaseChatModel, max_messages: int = 24) -> None:
+        super().__init__()
+        self.strong_model = strong_model
+        self.max_messages = max_messages
+
+    def _route(self, request: ModelRequest) -> ModelRequest:
+        if needs_strong_model(request.state, self.max_messages):
+            # create_agent binds the tools to whatever model the request carries,
+            # so swapping the model here keeps the (role-filtered) tools.
+            return request.override(model=self.strong_model)
+        return request
+
+    def wrap_model_call(
+        self, request: ModelRequest, handler: Callable[[ModelRequest], ModelResponse]
+    ) -> ModelResponse:
+        return handler(self._route(request))
+
+    async def awrap_model_call(
+        self, request: ModelRequest, handler: Callable[[ModelRequest], Awaitable[ModelResponse]]
+    ) -> ModelResponse:
+        return await handler(self._route(request))
