@@ -25,6 +25,7 @@ from redis.asyncio import Redis
 from music_support import auth
 from music_support.agent.builder import build_support_agent
 from music_support.agent.classifier import TicketClassification
+from music_support.agent.context_window import is_summary
 from music_support.api.deps import (
     SESSION_COOKIE,
     SessionDep,
@@ -184,11 +185,14 @@ def create_app(
     async def history(thread_id: str, request: Request, session: SessionDep) -> History:
         state = await request.app.state.agent.aget_state(config_for(thread_key(session, thread_id)))
         # Show only what a person would see: skip tool calls and raw tool output.
-        messages = [
-            HistoryMessage(role="user" if isinstance(m, HumanMessage) else "assistant", text=m.text)
-            for m in state.values.get("messages", [])
-            if isinstance(m, HumanMessage) or (isinstance(m, AIMessage) and m.text and not m.tool_calls)
-        ]
+        messages = []
+        for m in state.values.get("messages", []):
+            if is_summary(m):
+                messages.append(HistoryMessage(role="summary", text="Earlier messages were summarized."))
+            elif isinstance(m, HumanMessage):
+                messages.append(HistoryMessage(role="user", text=m.text))
+            elif isinstance(m, AIMessage) and m.text and not m.tool_calls:
+                messages.append(HistoryMessage(role="assistant", text=m.text))
         return History(messages=messages, pending_approval=bool(state.interrupts))
 
     app.include_router(staff_router)

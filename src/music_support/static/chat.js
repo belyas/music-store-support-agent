@@ -69,7 +69,8 @@ async function fetchHistory() {
 
 function renderHistory(history) {
   messages.replaceChildren(greeting.cloneNode(true));
-  for (const message of history.messages) addMessage(message.text, message.role === "user" ? "user" : "bot");
+  const kinds = { user: "user", assistant: "bot", summary: "notice" };
+  for (const message of history.messages) addMessage(message.text, kinds[message.role] || "bot");
 }
 
 async function loadHistory() {

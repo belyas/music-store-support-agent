@@ -18,6 +18,7 @@ from langchain_core.language_models import BaseChatModel
 from langgraph.runtime import Runtime
 
 from music_support.agent.context import Role, SupportContext
+from music_support.agent.context_window import is_summary
 from music_support.agent.state import SupportState
 from music_support.tools.account import ACCOUNT_TOOLS
 
@@ -102,7 +103,7 @@ class RoleBasedAccess(AgentMiddleware):
 
 def latest_user_text(state: SupportState) -> str | None:
     for message in reversed(state["messages"]):
-        if isinstance(message, HumanMessage):
+        if isinstance(message, HumanMessage) and not is_summary(message):
             return message.text
     return None
 

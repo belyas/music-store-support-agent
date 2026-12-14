@@ -12,6 +12,7 @@ from langchain_core.language_models import BaseChatModel
 
 from music_support.agent.classifier import build_classifier
 from music_support.agent.context import SupportContext
+from music_support.agent.context_window import summarization, trim_tool_output
 from music_support.agent.middleware import ModelRouter, RoleBasedAccess, TriageMiddleware
 from music_support.agent.prompts import COORDINATOR_PROMPT
 from music_support.agent.specialists import build_specialist_tools
@@ -30,6 +31,8 @@ def build_support_agent(
     extra_tools: Sequence[BaseTool] = (),
     specialist_model: BaseChatModel | None = None,
     strong_model: BaseChatModel | None = None,
+    summary_after_tokens: int = 6000,
+    trim_tools_after_tokens: int = 4000,
 ) -> Any:
     """``checkpointer`` stores every conversation turn so a thread can continue later.
     ``classifier`` triages each customer message (defaults to the structured-output one).
@@ -59,6 +62,9 @@ def build_support_agent(
             # Tools and prompt per role: guest, customer or support rep.
             RoleBasedAccess(adapt_prompt=True),
             ModelRouter(strong_model),
+            # Summaries are written by the fast model: it is a simple task.
+            summarization(model, max_tokens=summary_after_tokens),
+            trim_tool_output(max_tokens=trim_tools_after_tokens),
             # Pause before refunds and emails. The graph stops with an interrupt and
             # its state is checkpointed; a support rep later resumes the same thread
             # with approve / edit / reject (see api/staff.py).
