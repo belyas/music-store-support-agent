@@ -128,7 +128,10 @@ class TriageMiddleware(AgentMiddleware):
             return {"triage": self.classifier.invoke({"message": text}).model_dump()}
         except Exception:  # triage is nice to have; never fail the customer's turn
             logger.exception("Ticket classification failed")
-            return None
+            # Clear it rather than return nothing: with a checkpointer, "no update"
+            # keeps the previous turn's triage, which would then describe the wrong
+            # message (and could route a calm question to the strong model).
+            return {"triage": None}
 
     async def abefore_agent(self, state: SupportState, runtime: Runtime) -> dict[str, Any] | None:
         if not (text := latest_user_text(state)):
@@ -137,7 +140,7 @@ class TriageMiddleware(AgentMiddleware):
             return {"triage": (await self.classifier.ainvoke({"message": text})).model_dump()}
         except Exception:
             logger.exception("Ticket classification failed")
-            return None
+            return {"triage": None}
 
 
 def needs_strong_model(state: SupportState, max_messages: int) -> bool:

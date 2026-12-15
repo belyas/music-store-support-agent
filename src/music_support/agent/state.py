@@ -12,5 +12,5 @@ from langchain.agents import AgentState
 
 
 class SupportState(AgentState):
-    triage: NotRequired[dict]  # latest TicketClassification, as a dict
+    triage: NotRequired[dict | None]  # latest TicketClassification as a dict; None if it failed
     escalation: NotRequired[dict]  # set once the customer asked for a person
