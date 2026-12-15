@@ -13,7 +13,11 @@
 }
 
 * { box-sizing: border-box; }
+/* `hidden` must win over any display rule set on the same element. */
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--text); min-height: 100dvh; display: flex; flex-direction: column; }
+/* The chat page fills exactly one screen: the message list scrolls, the composer stays put. */
+body:has(> .chat) { height: 100dvh; }
 button, input, textarea, select { font: inherit; color: inherit; }
 
 .topbar {
@@ -43,7 +47,7 @@ dialog::backdrop { background: rgb(0 0 0 / .6); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: .5rem; }
 
 .chat { flex: 1; width: 100%; max-width: 52rem; margin: 0 auto; display: flex; flex-direction: column; padding: 1rem; gap: 1rem; min-height: 0; }
-.messages { list-style: none; margin: 0; padding: 0; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: .75rem; }
+.messages { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: .75rem; }
 .msg { max-width: 85%; padding: .7rem .95rem; border-radius: 1rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.user { align-self: flex-end; background: linear-gradient(135deg, #1d4ed8, #4f46e5); border-bottom-right-radius: .3rem; }
 .msg.bot { align-self: flex-start; background: var(--panel); border: 1px solid var(--border); border-bottom-left-radius: .3rem; }
@@ -66,6 +70,12 @@ dialog::backdrop { background: rgb(0 0 0 / .6); }
 @media (max-width: 600px) {
   .chat { padding: .5rem; }
   .msg { max-width: 95%; }
+  /* Keep the header to one row on phones: drop the secondary labels. */
+  .topbar { padding: .6rem .75rem; gap: .5rem; }
+  .brand { white-space: nowrap; }
+  .brand .muted, .who { display: none; }
+  .actions { flex-wrap: nowrap; gap: .35rem; }
+  .actions .btn { padding: .4rem .7rem; white-space: nowrap; }
 }
 
 /* ---- staff console */
@@ -104,8 +114,10 @@ dialog::backdrop { background: rgb(0 0 0 / .6); }
 }
 .attach:hover, .attach:focus-within { color: var(--text); border-color: var(--accent); }
 .attachment { flex-basis: 100%; display: flex; align-items: center; gap: .6rem; font-size: .85rem; color: var(--muted); }
-.attachment[hidden] { display: none; }
 .attachment img { width: 2.5rem; height: 2.5rem; object-fit: cover; border-radius: .4rem; border: 1px solid var(--border); }
 .attachment span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
-.link { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; font: inherit; }
+.composer .link { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; font: inherit; }
 .msg .tag { display: block; margin-top: .35rem; font-size: .75rem; opacity: .75; }
+.msg p { margin: 0 0 .5rem; }
+.msg p:last-child, .msg ul:last-child { margin-bottom: 0; }
+.msg ul { margin: 0 0 .5rem; padding-left: 1.2rem; }

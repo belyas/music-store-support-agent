@@ -8,10 +8,39 @@ const greeting = messages.firstElementChild.cloneNode(true);
 // The thread id lives in localStorage so a page reload continues the same chat.
 let threadId = localStorage.getItem("threadId");
 
+// Render the small markdown subset the assistant uses (paragraphs, "- " lists,
+// **bold**) by creating DOM nodes. Text only ever goes in through textContent,
+// never innerHTML, so model output can't inject markup or scripts.
+function inline(parent, line) {
+  line.split(/\*\*(.+?)\*\*/).forEach((part, i) => {
+    if (!part) return;
+    // split() with a capture group alternates: even = plain text, odd = bold text.
+    const node = i % 2 ? document.createElement("strong") : document.createTextNode(part);
+    if (i % 2) node.textContent = part;
+    parent.append(node);
+  });
+}
+
+function renderMarkdown(parent, text) {
+  let list = null;
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    const bullet = line.match(/^[-*]\s+(.*)/);
+    if (bullet) {
+      list ??= parent.appendChild(document.createElement("ul"));
+      inline(list.appendChild(document.createElement("li")), bullet[1]);
+      continue;
+    }
+    list = null;
+    if (line) inline(parent.appendChild(document.createElement("p")), line);
+  }
+}
+
 function addMessage(text, kind, withImage = false) {
   const item = document.createElement("li");
   item.className = `msg ${kind}`;
-  item.textContent = text; // textContent, never innerHTML: model output is untrusted
+  if (kind === "bot") renderMarkdown(item, text);
+  else item.textContent = text; // textContent, never innerHTML: never trust message text
   if (withImage) {
     const tag = document.createElement("span");
     tag.className = "tag";

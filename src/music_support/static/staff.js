@@ -35,8 +35,11 @@ function renderAction(action, index) {
   const args = node.querySelector(".args");
   args.value = JSON.stringify(action.args, null, 2);
   const reasonLabel = node.querySelector(".reason-label");
+  // All three radios of one action share one name, so choosing one unchecks the
+  // others. The random part keeps groups of different cards apart.
+  const group = `decision-${index}-${crypto.randomUUID()}`;
   for (const radio of node.querySelectorAll("input[type=radio]")) {
-    radio.name = `decision-${index}-${crypto.randomUUID()}`; // radio groups need a unique name per action
+    radio.name = group;
     radio.addEventListener("change", () => {
       args.readOnly = radio.value !== "edit";
       reasonLabel.hidden = radio.value !== "reject";
