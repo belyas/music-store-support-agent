@@ -6,7 +6,14 @@ import psycopg
 import pytest
 import redis
 
+from music_support import config
 from music_support.config import get_settings
+
+# Tests must not see a developer's .env: it can switch the model provider, turn
+# tracing back on or change limits, so a test passing locally could fail in CI
+# (which has no .env), or the other way round. Settings come from defaults and
+# from what each test sets.
+config.load_dotenv = lambda *args, **kwargs: False
 
 
 def _postgres_available() -> bool:
