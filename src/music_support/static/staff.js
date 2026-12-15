@@ -114,6 +114,14 @@ function connectEvents() {
     live.textContent = "live";
     for (const approval of await request("/api/staff/approvals")) renderCard(approval);
   };
+  // The server ends the stream with this event once the session is gone.
+  events.addEventListener("signed-out", () => {
+    events.close();
+    events = null;
+    cards.replaceChildren();
+    updateCount();
+    show({ role: "guest" });
+  });
   events.onerror = () => {
     live.dataset.state = "offline";
     live.textContent = "reconnecting…";

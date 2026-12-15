@@ -48,7 +48,10 @@ async def current_session(request: Request, response: Response) -> Session:
     if context is None:
         context = SupportContext()
         token = await sessions.create_session(redis, context)
-        set_session_cookie(request, response, token)
+    # Re-send the cookie on every request: Redis slides the session's expiry on each
+    # use, and the cookie's Max-Age has to slide with it, or an active user's
+    # browser would drop the cookie while the session is still valid.
+    set_session_cookie(request, response, token)
     return Session(token=token, context=context)
 
 

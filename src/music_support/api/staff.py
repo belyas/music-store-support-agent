@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from langgraph.types import Command
 from pydantic import BaseModel
+from redis.exceptions import RedisError
 
 from music_support.api.deps import RepDep
 from music_support.api.turns import pending_interrupt_ids, run_turn
 from music_support.db import approvals
 from music_support.redis_ops import approvals as notify
+from music_support.redis_ops import sessions
 from music_support.redis_ops.thread_lock import ThreadBusy, thread_lock
 
 router = APIRouter(prefix="/api/staff", tags=["staff"])
@@ -124,12 +127,25 @@ async def _recover(agent, approval: approvals.Approval) -> None:
 async def events(request: Request, rep: RepDep) -> StreamingResponse:
     """Server-Sent Events: one message per new or resolved approval."""
 
+    redis = request.app.state.redis
+
+    async def still_a_rep() -> bool:
+        # The stream outlives the request that opened it, so check the session again
+        # on every loop: signing out (or the session expiring) must stop the feed.
+        # peek, not get: an open tab alone shouldn't keep the session alive forever.
+        context = await sessions.peek_session(redis, rep.token)
+        return context is not None and context.role == "rep"
+
     async def stream() -> AsyncIterator[str]:
-        pubsub = request.app.state.redis.pubsub()
-        await pubsub.subscribe(notify.CHANNEL)
+        pubsub = redis.pubsub()
         try:
+            await pubsub.subscribe(notify.CHANNEL)
             yield "retry: 3000\n\n"  # tells the browser how soon to reconnect if dropped
             while not await request.is_disconnected():
+                if not await still_a_rep():
+                    # A named event, so the page stops reconnecting instead of retrying.
+                    yield "event: signed-out\ndata: {}\n\n"
+                    return
                 message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=KEEPALIVE_SECONDS)
                 if message is None:
                     # A comment line every 15 s keeps proxies from closing an idle stream.
@@ -139,8 +155,13 @@ async def events(request: Request, rep: RepDep) -> StreamingResponse:
         except asyncio.CancelledError:  # client went away mid-wait
             pass
         finally:
-            await pubsub.unsubscribe(notify.CHANNEL)
-            await pubsub.aclose()
+            # aclose() must run even if unsubscribing fails (e.g. Redis went away),
+            # or the pub/sub connection leaks.
+            try:
+                with suppress(RedisError):
+                    await pubsub.unsubscribe(notify.CHANNEL)
+            finally:
+                await pubsub.aclose()
 
     return StreamingResponse(
         stream(),

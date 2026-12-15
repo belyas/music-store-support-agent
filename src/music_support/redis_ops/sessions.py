@@ -33,6 +33,12 @@ async def get_session(redis: Redis, token: str | None) -> SupportContext | None:
     return SupportContext(**json.loads(raw)) if raw else None
 
 
+async def peek_session(redis: Redis, token: str | None) -> SupportContext | None:
+    """Read a session without extending it (for background checks that aren't user activity)."""
+    raw = await redis.get(_key(token)) if token else None
+    return SupportContext(**json.loads(raw)) if raw else None
+
+
 async def delete_session(redis: Redis, token: str | None) -> None:
     if token:
         await redis.delete(_key(token))
