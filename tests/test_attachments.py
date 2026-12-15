@@ -1,5 +1,6 @@
 import base64
 import zlib
+from pathlib import Path
 
 import pytest
 from langchain.messages import AIMessage, HumanMessage
@@ -104,9 +105,12 @@ async def test_invalid_image_is_a_422():
     assert response.status_code == 422
 
 
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
 def test_real_images_pass():
     ImageAttachment(**IMAGE)
     ImageAttachment(mime_type="image/png", data=b64(png(640, 480)))
-    body = b"WEBPVP8 " + b"\x00" * 10
-    ImageAttachment(mime_type="image/webp", data=b64(b"RIFF" + len(body).to_bytes(4, "little") + body))
-    ImageAttachment(mime_type="image/jpeg", data=b64(b"\xff\xd8\xff\xe0" + b"\x00" * 16 + b"\xff\xd9"))
+    # Real encoder output (16x12, made with Pillow), not hand-built headers.
+    ImageAttachment(mime_type="image/jpeg", data=b64((FIXTURES / "tiny.jpg").read_bytes()))
+    ImageAttachment(mime_type="image/webp", data=b64((FIXTURES / "tiny.webp").read_bytes()))
