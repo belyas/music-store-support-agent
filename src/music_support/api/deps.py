@@ -84,3 +84,16 @@ async def require_rep(session: SessionDep) -> Session:
 
 
 RepDep = Annotated[Session, Depends(require_rep)]
+
+
+async def require_rep_quietly(request: Request) -> Session:
+    """Like require_rep, but reading the session doesn't extend it: for requests the
+    page makes on a timer, so an open console alone can't keep a rep signed in."""
+    token = request.cookies.get(SESSION_COOKIE)
+    context = await sessions.peek_session(request.app.state.redis, token)
+    if context is None or context.role != "rep":
+        raise HTTPException(status_code=403, detail="Support staff only.")
+    return Session(token=token, context=context)
+
+
+QuietRepDep = Annotated[Session, Depends(require_rep_quietly)]

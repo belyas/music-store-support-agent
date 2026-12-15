@@ -14,7 +14,7 @@ from langgraph.types import Command
 from pydantic import BaseModel
 from redis.exceptions import RedisError
 
-from music_support.api.deps import RepDep
+from music_support.api.deps import QuietRepDep, RepDep
 from music_support.api.turns import config_for, run_turn
 from music_support.db import approvals
 from music_support.redis_ops import approvals as notify
@@ -57,7 +57,9 @@ def to_resume(decision: Decision, action: dict) -> dict:
 
 
 @router.get("/approvals")
-async def list_approvals(rep: RepDep) -> list[dict]:
+async def list_approvals(rep: QuietRepDep) -> list[dict]:
+    # Polled every 30 s by the staff page (see refreshQueue), so it must not count
+    # as activity.
     return [a.to_dict() for a in await approvals.list_pending()]
 
 

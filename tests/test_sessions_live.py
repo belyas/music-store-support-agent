@@ -51,3 +51,19 @@ async def test_no_approval_reaches_a_rep_who_signed_out_mid_wait(db_pool, monkey
         response = await asyncio.wait_for(stream, timeout=5)
     assert "event: signed-out" in response.text
     assert "secret" not in response.text
+
+
+@needs_postgres
+async def test_queue_polling_does_not_keep_a_rep_signed_in(db_pool):
+    app = make_app(use_database=True)
+    async with running(app) as client:
+        await client.post("/api/auth/login", json=REP)
+        key = f"session:{client.cookies.get('session')}"
+        await app.state.redis.expire(key, 100)  # as if the rep went idle a while ago
+
+        polled = await client.get("/api/staff/approvals")
+        assert polled.status_code == 200 and "set-cookie" not in polled.headers
+        assert await app.state.redis.ttl(key) <= 100  # not extended
+
+        await client.get("/api/auth/me")  # real activity does extend it
+        assert await app.state.redis.ttl(key) > 100
