@@ -1,0 +1,75 @@
+import base64
+
+import pytest
+from langchain.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from pydantic import ValidationError
+
+from music_support.agent.builder import build_support_agent
+from music_support.agent.context_window import IMAGE_PLACEHOLDER, without_old_images
+from music_support.api.attachments import MAX_IMAGE_BYTES, ImageAttachment, has_image, user_message
+from tests.fakes import scripted
+from tests.helpers import fake_classifier, make_app, running
+
+PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32).decode()
+IMAGE = {"mime_type": "image/png", "data": PNG}
+
+
+def image_blocks(message) -> list[dict]:
+    return [b for b in message.content_blocks if b.get("type") == "image"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"mime_type": "image/png", "data": "not base64!"},
+        {"mime_type": "image/jpeg", "data": PNG},  # a PNG labeled as JPEG
+        {"mime_type": "image/gif", "data": PNG},  # type not accepted
+        {"mime_type": "application/pdf", "data": base64.b64encode(b"%PDF-1.7").decode()},
+        {"mime_type": "image/png", "data": "A" * (MAX_IMAGE_BYTES * 2)},  # too large
+    ],
+)
+def test_bad_attachments_are_rejected(bad):
+    with pytest.raises(ValidationError):
+        ImageAttachment(**bad)
+
+
+def test_user_message_with_and_without_image():
+    assert user_message("hi", None).content == "hi"
+    message = user_message("is this charge right?", ImageAttachment(**IMAGE))
+    assert message.text == "is this charge right?"
+    assert image_blocks(message)[0]["mime_type"] == "image/png" and has_image(message)
+
+
+def test_only_the_newest_user_message_keeps_its_image():
+    old = user_message("first", ImageAttachment(**IMAGE))
+    new = user_message("second", ImageAttachment(**IMAGE))
+    trimmed = without_old_images([old, AIMessage("ok"), new])
+    assert image_blocks(trimmed[0]) == [] and IMAGE_PLACEHOLDER["text"] in trimmed[0].text
+    assert trimmed[0].text.startswith("first")
+    assert len(image_blocks(trimmed[2])) == 1
+    assert image_blocks(old)  # the original (saved) message is untouched
+
+
+async def test_image_reaches_the_model_and_shows_in_history():
+    model = scripted("I can see invoice 382 for $8.91.")
+    app = make_app(agent_factory=lambda extra_tools: build_support_agent(
+        model, checkpointer=InMemorySaver(), classifier=fake_classifier()
+    ))  # fmt: skip
+    async with running(app) as client:
+        reply = (await client.post("/api/chat", json={"message": "Is this right?", "image": IMAGE})).json()
+        assert reply["reply"] == "I can see invoice 382 for $8.91."
+        history = (await client.get(f"/api/chat/{reply['thread_id']}/history")).json()
+
+    [sent] = [m for m in model.calls[0]["messages"] if isinstance(m, HumanMessage)]
+    assert image_blocks(sent)[0]["base64"] == PNG
+    assert history["messages"][0] == {"role": "user", "text": "Is this right?", "image": True}
+    assert history["messages"][1]["image"] is False
+
+
+async def test_invalid_image_is_a_422():
+    async with running(make_app("unused")) as client:
+        response = await client.post(
+            "/api/chat", json={"message": "hi", "image": {"mime_type": "image/png", "data": "x"}}
+        )
+    assert response.status_code == 422

@@ -95,3 +95,17 @@ dialog::backdrop { background: rgb(0 0 0 / .6); }
 .card-foot { display: flex; align-items: center; justify-content: flex-end; gap: .75rem; }
 .card.done { opacity: .6; }
 .notice { align-self: center; font-size: .9rem; color: var(--warning); border: 1px dashed var(--warning); border-radius: .75rem; padding: .4rem .8rem; }
+
+/* ---- image attachments */
+.composer { flex-wrap: wrap; }
+.attach {
+  display: grid; place-items: center; width: 2.4rem; height: 2.4rem; border-radius: .7rem; cursor: pointer;
+  border: 1px solid var(--border); color: var(--muted); font-size: 1.3rem; flex: none;
+}
+.attach:hover, .attach:focus-within { color: var(--text); border-color: var(--accent); }
+.attachment { flex-basis: 100%; display: flex; align-items: center; gap: .6rem; font-size: .85rem; color: var(--muted); }
+.attachment[hidden] { display: none; }
+.attachment img { width: 2.5rem; height: 2.5rem; object-fit: cover; border-radius: .4rem; border: 1px solid var(--border); }
+.attachment span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.link { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; font: inherit; }
+.msg .tag { display: block; margin-top: .35rem; font-size: .75rem; opacity: .75; }

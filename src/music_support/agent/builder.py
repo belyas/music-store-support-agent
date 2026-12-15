@@ -12,7 +12,7 @@ from langchain_core.language_models import BaseChatModel
 
 from music_support.agent.classifier import build_classifier
 from music_support.agent.context import SupportContext
-from music_support.agent.context_window import summarization, trim_tool_output
+from music_support.agent.context_window import DropOldImages, summarization, trim_tool_output
 from music_support.agent.middleware import ModelRouter, RoleBasedAccess, TriageMiddleware
 from music_support.agent.prompts import COORDINATOR_PROMPT
 from music_support.agent.specialists import build_specialist_tools
@@ -65,6 +65,7 @@ def build_support_agent(
             # Summaries are written by the fast model: it is a simple task.
             summarization(model, max_tokens=summary_after_tokens),
             trim_tool_output(max_tokens=trim_tools_after_tokens),
+            DropOldImages(),
             # Pause before refunds and emails. The graph stops with an interrupt and
             # its state is checkpointed; a support rep later resumes the same thread
             # with approve / edit / reject (see api/staff.py).

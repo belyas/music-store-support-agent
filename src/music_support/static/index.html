@@ -37,6 +37,15 @@
     </ol>
 
     <form class="composer" id="composer">
+      <div class="attachment" id="attachment" hidden>
+        <img id="attachment-preview" alt="">
+        <span id="attachment-name"></span>
+        <button type="button" class="link" id="attachment-remove" aria-label="Remove attached image">Remove</button>
+      </div>
+      <label class="attach" title="Attach a receipt or screenshot">
+        <input type="file" id="file" accept="image/png,image/jpeg,image/webp" class="visually-hidden">
+        <span aria-hidden="true">+</span><span class="visually-hidden">Attach a receipt or screenshot</span>
+      </label>
       <label class="visually-hidden" for="input">Message</label>
       <textarea id="input" rows="1" placeholder="Type your message…" required></textarea>
       <button type="submit" id="send">Send</button>

@@ -26,6 +26,7 @@ from music_support import auth
 from music_support.agent.builder import build_support_agent
 from music_support.agent.classifier import TicketClassification
 from music_support.agent.context_window import is_summary
+from music_support.api.attachments import ImageAttachment, has_image, user_message
 from music_support.api.deps import (
     SESSION_COOKIE,
     SessionDep,
@@ -53,6 +54,7 @@ LOGIN_ATTEMPTS_PER_MINUTE = 10
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
+    image: ImageAttachment | None = Field(default=None, description="Receipt or screenshot")
     thread_id: str | None = Field(default=None, max_length=64, description="Omit to start a new chat")
 
 
@@ -67,6 +69,7 @@ class ChatResponse(BaseModel):
 class HistoryMessage(BaseModel):
     role: str
     text: str
+    image: bool = False  # the message had an image attached (not sent back: it can be large)
 
 
 class History(BaseModel):
@@ -171,7 +174,11 @@ def create_app(
             )
         # Only the new message is sent: the checkpointer reloads the earlier turns.
         turn = await run_turn(
-            agent, request.app.state.redis, {"messages": [HumanMessage(body.message)]}, key, session.context
+            agent,
+            request.app.state.redis,
+            {"messages": [user_message(body.message, body.image)]},
+            key,
+            session.context,
         )
         return ChatResponse(
             reply=turn.reply,
@@ -190,7 +197,7 @@ def create_app(
             if is_summary(m):
                 messages.append(HistoryMessage(role="summary", text="Earlier messages were summarized."))
             elif isinstance(m, HumanMessage):
-                messages.append(HistoryMessage(role="user", text=m.text))
+                messages.append(HistoryMessage(role="user", text=m.text, image=has_image(m)))
             elif isinstance(m, AIMessage) and m.text and not m.tool_calls:
                 messages.append(HistoryMessage(role="assistant", text=m.text))
         return History(messages=messages, pending_approval=bool(state.interrupts))

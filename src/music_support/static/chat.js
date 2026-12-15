@@ -8,10 +8,16 @@ const greeting = messages.firstElementChild.cloneNode(true);
 // The thread id lives in localStorage so a page reload continues the same chat.
 let threadId = localStorage.getItem("threadId");
 
-function addMessage(text, kind) {
+function addMessage(text, kind, withImage = false) {
   const item = document.createElement("li");
   item.className = `msg ${kind}`;
   item.textContent = text; // textContent, never innerHTML: model output is untrusted
+  if (withImage) {
+    const tag = document.createElement("span");
+    tag.className = "tag";
+    tag.textContent = "Image attached";
+    item.append(tag);
+  }
   messages.append(item);
   messages.scrollTop = messages.scrollHeight;
   return item;
@@ -28,16 +34,56 @@ async function api(path, body) {
   return data;
 }
 
+// ---- image attachment (receipt or screenshot), sent as base64 in the JSON body
+const MAX_IMAGE_BYTES = 3 * 1024 * 1024; // same limit as the server
+const fileInput = document.getElementById("file");
+const attachment = document.getElementById("attachment");
+const attachmentName = document.getElementById("attachment-name");
+const attachmentPreview = document.getElementById("attachment-preview");
+let attached = null; // { mime_type, data } once a file is chosen
+
+function clearAttachment() {
+  attached = null;
+  fileInput.value = "";
+  attachment.hidden = true;
+  attachmentPreview.removeAttribute("src");
+}
+
+fileInput.addEventListener("change", () => {
+  const file = fileInput.files[0];
+  if (!file) return;
+  if (file.size > MAX_IMAGE_BYTES) {
+    clearAttachment();
+    addMessage("That image is larger than 3 MB. Please attach a smaller one.", "notice");
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    // reader.result is a data URL ("data:image/png;base64,...."); the API wants the parts.
+    const [header, data] = reader.result.split(",");
+    attached = { mime_type: header.slice(5, header.indexOf(";")), data };
+    attachmentPreview.src = reader.result;
+    attachmentName.textContent = file.name;
+    attachment.hidden = false;
+    input.focus();
+  };
+  reader.readAsDataURL(file);
+});
+
+document.getElementById("attachment-remove").addEventListener("click", clearAttachment);
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = input.value.trim();
   if (!text) return;
-  addMessage(text, "user");
+  const image = attached;
+  addMessage(text, "user", Boolean(image));
   input.value = "";
+  clearAttachment();
   send.disabled = true;
   const typing = addMessage("Riff is typing…", "bot pending");
   try {
-    const data = await api("/api/chat", { message: text, thread_id: threadId });
+    const data = await api("/api/chat", { message: text, thread_id: threadId, image });
     threadId = data.thread_id;
     localStorage.setItem("threadId", threadId);
     typing.remove();
@@ -70,7 +116,7 @@ async function fetchHistory() {
 function renderHistory(history) {
   messages.replaceChildren(greeting.cloneNode(true));
   const kinds = { user: "user", assistant: "bot", summary: "notice" };
-  for (const message of history.messages) addMessage(message.text, kinds[message.role] || "bot");
+  for (const message of history.messages) addMessage(message.text, kinds[message.role] || "bot", message.image);
 }
 
 async function loadHistory() {
