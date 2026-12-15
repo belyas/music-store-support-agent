@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-labelledby="title desc">
+  <title id="title">Music Store Support Agent</title>
+  <desc id="desc">A support chat for an online music store: a customer asks about a double charge, the agent answers, and a refund waits for staff approval.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1020"/>
+      <stop offset="0.55" stop-color="#121a3a"/>
+      <stop offset="1" stop-color="#0d2a2a"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#2dd4bf"/>
+      <stop offset="1" stop-color="#818cf8"/>
+    </linearGradient>
+    <linearGradient id="user" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2563eb"/>
+      <stop offset="1" stop-color="#6366f1"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#2dd4bf" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#2dd4bf" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#ffffff" stroke-opacity="0.04"/>
+    </pattern>
+  </defs>
+
+  <rect width="1280" height="400" fill="url(#bg)"/>
+  <rect width="1280" height="400" fill="url(#grid)"/>
+  <circle cx="1000" cy="200" r="260" fill="url(#glow)"/>
+
+  <!-- Equalizer bars along the bottom -->
+  <g fill="url(#accent)" opacity="0.18">
+    <rect x="72" y="330" width="10" height="40" rx="3"/>
+    <rect x="90" y="310" width="10" height="60" rx="3"/>
+    <rect x="108" y="340" width="10" height="30" rx="3"/>
+    <rect x="126" y="300" width="10" height="70" rx="3"/>
+    <rect x="144" y="322" width="10" height="48" rx="3"/>
+    <rect x="162" y="345" width="10" height="25" rx="3"/>
+    <rect x="180" y="315" width="10" height="55" rx="3"/>
+    <rect x="198" y="335" width="10" height="35" rx="3"/>
+    <rect x="216" y="305" width="10" height="65" rx="3"/>
+    <rect x="234" y="328" width="10" height="42" rx="3"/>
+  </g>
+
+  <!-- Title -->
+  <g font-family="'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="72" y="104" fill="#2dd4bf" font-size="17" font-weight="600" letter-spacing="4">LANGCHAIN · LANGGRAPH · MCP</text>
+    <text x="70" y="166" fill="#f8fafc" font-size="54" font-weight="700">Music Store</text>
+    <text x="70" y="226" fill="#f8fafc" font-size="54" font-weight="700">Support Agent</text>
+    <rect x="72" y="248" width="120" height="5" rx="2.5" fill="url(#accent)"/>
+    <text x="72" y="290" fill="#94a3b8" font-size="20">FastAPI · PostgreSQL + pgvector · Redis · Gemini</text>
+  </g>
+
+  <!-- Chat mock -->
+  <g font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="15">
+    <rect x="760" y="56" width="440" height="288" rx="22" fill="#111a33" stroke="#24305a"/>
+    <circle cx="790" cy="84" r="11" fill="url(#accent)"/>
+    <text x="785" y="89" fill="#0b1020" font-size="13" font-weight="700">♪</text>
+    <text x="810" y="89" fill="#e2e8f0" font-size="14" font-weight="600">Riff · Chinook Music support</text>
+
+    <rect x="900" y="110" width="280" height="44" rx="14" fill="url(#user)"/>
+    <text x="916" y="137" fill="#f8fafc">I was charged twice for invoice 382</text>
+
+    <rect x="780" y="168" width="330" height="66" rx="14" fill="#1a2447" stroke="#2a3766"/>
+    <text x="796" y="195" fill="#e2e8f0">Duplicate charges are always refunded.</text>
+    <text x="796" y="219" fill="#e2e8f0">I've sent the refund to a rep to approve.</text>
+
+    <rect x="780" y="248" width="250" height="34" rx="17" fill="none" stroke="#fbbf24" stroke-dasharray="5 4"/>
+    <text x="798" y="270" fill="#fbbf24" font-size="14">Waiting for staff approval</text>
+
+    <rect x="780" y="296" width="400" height="32" rx="12" fill="#0b1020" stroke="#24305a"/>
+    <text x="796" y="317" fill="#64748b" font-size="14">Type your message…</text>
+    <rect x="1124" y="300" width="50" height="24" rx="8" fill="#2dd4bf"/>
+    <text x="1133" y="317" fill="#0b1020" font-size="13" font-weight="700">Send</text>
+  </g>
+</svg>

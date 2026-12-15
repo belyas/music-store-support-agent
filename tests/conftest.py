@@ -1,3 +1,4 @@
+import os
 import uuid
 
 import fakeredis
@@ -18,7 +19,11 @@ def _postgres_available() -> bool:
 
 # Tests marked `needs_postgres` run against the seeded database and are skipped
 # (not failed) when no Postgres is reachable, so pure unit tests always run.
-needs_postgres = pytest.mark.skipif(not _postgres_available(), reason="PostgreSQL not reachable")
+# In CI (CI=true) they never skip: a missing service must fail the build, not hide tests.
+IN_CI = bool(os.getenv("CI"))
+needs_postgres = pytest.mark.skipif(
+    not IN_CI and not _postgres_available(), reason="PostgreSQL not reachable"
+)
 
 
 def _redis_available() -> bool:
@@ -28,7 +33,7 @@ def _redis_available() -> bool:
         return False
 
 
-needs_redis = pytest.mark.skipif(not _redis_available(), reason="Redis not reachable")
+needs_redis = pytest.mark.skipif(not IN_CI and not _redis_available(), reason="Redis not reachable")
 
 
 @pytest.fixture
