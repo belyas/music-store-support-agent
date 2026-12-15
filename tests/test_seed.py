@@ -44,3 +44,22 @@ async def test_reseeding_refuses_while_app_tables_exist(db_pool):
     # Without --reset the seed must stop before dropping anything.
     with pytest.raises(AppDataExists, match="--reset"):
         seed()
+
+
+@needs_postgres
+async def test_reset_clears_app_tables_and_saved_chats(db_pool):
+    from music_support.db.schema import ensure_app_schema
+    from music_support.db.seed import APP_TABLES, reset_app_data
+
+    await ensure_app_schema()
+    # Run the reset inside a transaction and roll it back: Postgres DDL is
+    # transactional, so the local database is left exactly as it was.
+    with psycopg.connect(get_settings().database_url) as conn:
+        try:
+            reset_app_data(conn, APP_TABLES)
+            assert conn.execute("SELECT to_regclass('approval')").fetchone()[0] is None
+            if conn.execute("SELECT to_regclass('checkpoints')").fetchone()[0]:
+                assert conn.execute("SELECT count(*) FROM checkpoints").fetchone()[0] == 0
+                assert conn.execute("SELECT to_regclass('checkpoint_migrations')").fetchone()[0] is not None
+        finally:
+            conn.rollback()

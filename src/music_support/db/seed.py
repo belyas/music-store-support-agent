@@ -8,7 +8,8 @@ Tables and columns are renamed to snake_case (``InvoiceLine.UnitPrice`` becomes
 ``invoice_line.unit_price``) so neither people nor the LLM have to quote
 identifiers in SQL. It drops and recreates the Chinook tables. Once the app
 has run, its own tables (refunds, tickets...) point at Chinook rows, so the
-script then refuses unless ``--reset`` is given, which also drops those tables::
+script then refuses unless ``--reset`` is given, which also drops those tables
+and deletes all saved chats::
 
     uv run python -m music_support.db.seed --reset
 """
@@ -80,8 +81,22 @@ def build_schema(src: sqlite3.Connection) -> tuple[list[str], list[str]]:
 APP_TABLES = ["ticket_note", "support_ticket", "refund", "outbox_email", "approval"]
 
 
+# Saved chats (LangGraph's tables; checkpoint_migrations is kept so setup() knows
+# the schema is current). They mention refunds, tickets and pending approvals that
+# a reset deletes, so they go too.
+CHECKPOINT_TABLES = ["checkpoint_writes", "checkpoint_blobs", "checkpoints"]
+
+
 class AppDataExists(RuntimeError):
     pass
+
+
+def reset_app_data(conn: psycopg.Connection, app_tables: list[str]) -> None:
+    for table in app_tables:
+        conn.execute(f"DROP TABLE {table} CASCADE")
+    saved = [t for t in CHECKPOINT_TABLES if conn.execute("SELECT to_regclass(%s)", (t,)).fetchone()[0]]
+    if saved:
+        conn.execute(f"TRUNCATE {', '.join(saved)}")
 
 
 def seed(
@@ -100,8 +115,8 @@ def seed(
             raise AppDataExists(
                 f"App tables exist ({', '.join(existing)}). Re-run with --reset to drop them too."
             )
-        for table in existing:
-            conn.execute(f"DROP TABLE {table} CASCADE")
+        if reset:
+            reset_app_data(conn, existing)
         for table in reversed(TABLES):
             conn.execute(f"DROP TABLE IF EXISTS {snake(table)} CASCADE")
         for statement in creates:
@@ -135,7 +150,9 @@ def seed(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Load the Chinook sample data into Postgres.")
     parser.add_argument(
-        "--reset", action="store_true", help="also drop the app's tables (refunds, tickets...)"
+        "--reset",
+        action="store_true",
+        help="also drop the app's tables (refunds, tickets...) and saved chats",
     )
     try:
         counts = seed(reset=parser.parse_args().reset)
