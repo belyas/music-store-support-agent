@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
 from redis.asyncio import Redis
+from redis.asyncio.lock import Lock
 from redis.exceptions import LockError, RedisError
 
 logger = logging.getLogger(__name__)
@@ -50,7 +51,7 @@ async def thread_lock(redis: Redis, thread_key: str) -> AsyncIterator[None]:
             await lock.release()
 
 
-async def _keep_alive(lock) -> None:
+async def _keep_alive(lock: Lock) -> None:
     while True:
         await asyncio.sleep(LOCK_SECONDS / 3)
         try:

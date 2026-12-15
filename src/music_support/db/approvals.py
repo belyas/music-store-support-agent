@@ -47,6 +47,10 @@ class Approval:
     def interrupt_ids(self) -> set[str]:
         return {interrupt["id"] for interrupt in self.interrupts}
 
+    def is_answerable(self, state: Any) -> bool:
+        """Whether the checkpoint ``state`` is still paused on this approval's interrupts."""
+        return self.interrupt_ids <= {i.id for i in state.interrupts}
+
     @property
     def support_context(self) -> SupportContext:
         return SupportContext(**self.context)

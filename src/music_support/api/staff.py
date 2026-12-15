@@ -94,7 +94,7 @@ async def decide(approval_id: str, body: DecisionRequest, request: Request, rep:
     try:
         async with thread_lock(redis, key):
             state = await agent.aget_state(config_for(key))
-            if not approval.interrupt_ids <= {i.id for i in state.interrupts}:
+            if not approval.is_answerable(state):
                 # The pause this approval was made for is gone (already decided). Never
                 # apply the decision to whatever the thread is waiting on now.
                 await approvals.finish(claimed, "stale")
@@ -131,7 +131,7 @@ async def _recover(agent: Any, claim: approvals.Approval) -> None:
     action happened is unknown: mark it failed. The customer's next message closes
     the unanswered action (api/turns.py) and they can ask again."""
     state = await agent.aget_state(config_for(claim.thread_key))
-    if claim.interrupt_ids <= {i.id for i in state.interrupts}:
+    if claim.is_answerable(state):
         await approvals.release(claim)
     else:
         await approvals.finish(claim, "failed")
