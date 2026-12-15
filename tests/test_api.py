@@ -1,3 +1,6 @@
+import pytest
+
+from music_support.api.app import create_app
 from tests.conftest import needs_postgres
 from tests.helpers import TRIAGE, make_app, running
 
@@ -98,3 +101,28 @@ async def test_wrong_credentials_rejected_and_throttled(db_pool):
         statuses = [(await client.post("/api/auth/login", json=wrong)).status_code for _ in range(11)]
     assert statuses[:10] == [401] * 10
     assert statuses[10] == 429
+
+
+async def test_failed_startup_still_closes_redis():
+    from fakeredis import FakeAsyncRedis
+
+    redis = FakeAsyncRedis()
+    closed = []
+    original = redis.aclose
+
+    async def aclose():
+        closed.append(True)
+        await original()
+
+    redis.aclose = aclose
+
+    def broken_agent(_tools):
+        raise RuntimeError("model config is wrong")
+
+    app = create_app(
+        agent_factory=broken_agent, redis_factory=lambda: redis, use_database=False, use_mcp=False
+    )
+    with pytest.raises(RuntimeError, match="model config"):
+        async with app.router.lifespan_context(app):
+            pass
+    assert closed == [True]

@@ -112,25 +112,27 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        # Only close the pool if this app opened it (tests share one pool across apps).
-        owns_pool = use_database and not pool.is_open()
-        if use_database:
-            await pool.open_pool()
-            # Creates the checkpoint and app tables on first run; a no-op afterwards.
-            await AsyncPostgresSaver(pool.get_pool()).setup()
-            await ensure_app_schema()
-        # The exit stack keeps the MCP server session open until shutdown.
+        # Every resource is registered on one exit stack right after it opens, so a
+        # failure at any later startup step (or during shutdown) still closes what
+        # was already opened, in reverse order.
         async with AsyncExitStack() as stack:
+            # Only close the pool if this app opened it (tests share one pool across apps).
+            if use_database and not pool.is_open():
+                await pool.open_pool()
+                stack.push_async_callback(pool.close_pool)
+            if use_database:
+                # Creates the checkpoint and app tables on first run; a no-op afterwards.
+                await AsyncPostgresSaver(pool.get_pool()).setup()
+                await ensure_app_schema()
+            app.state.redis = redis_factory()
+            stack.push_async_callback(app.state.redis.aclose)
+            set_redis(app.state.redis)  # lets tools and the LLM cache reach Redis
+            stack.callback(set_redis, None)
+            # The MCP server session stays open until the stack closes at shutdown.
             extra_tools = await open_ticket_tools(stack) if use_mcp else []
             # Build the agent once at startup, not per request: compiling the graph is not free.
             app.state.agent = agent_factory(extra_tools)
-            app.state.redis = redis_factory()
-            set_redis(app.state.redis)  # lets tools and the LLM cache reach Redis
             yield
-            set_redis(None)
-            await app.state.redis.aclose()
-        if owns_pool:
-            await pool.close_pool()
 
     app = FastAPI(title="Chinook Music Support", lifespan=lifespan)
 
