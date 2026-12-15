@@ -140,6 +140,10 @@ def create_app(
 
     @app.post("/api/auth/login", response_model=Me)
     async def login(body: LoginRequest, request: Request, response: Response) -> Me:
+        if not get_settings().demo_login:
+            raise HTTPException(
+                status_code=403, detail="Sign-in is turned off. Set DEMO_LOGIN=true to try the demo."
+            )
         client = request.client.host if request.client else "unknown"
         # Throttle by IP: account numbers are short, so unthrottled guessing would be easy.
         await enforce_rate_limit(request, f"login:{client}", LOGIN_ATTEMPTS_PER_MINUTE)

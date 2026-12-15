@@ -196,7 +196,9 @@ uv run uvicorn music_support.api.app:app --reload
 Open <http://localhost:8000> for the customer chat and <http://localhost:8000/staff> for the
 staff console. The app creates its own tables (chat checkpoints, tickets, refunds) on startup.
 
-**Demo accounts** (Chinook sample data; the "account number" is the record id):
+**Demo accounts** (Chinook sample data; the "account number" is the record id). Sign-in
+only works with `DEMO_LOGIN=true` (set in `.env.example`), and reps must be one of the
+three sales support agents:
 
 | Role | Email | Number |
 |---|---|---|
@@ -216,6 +218,7 @@ staff console. The app creates its own tables (chat checkpoints, tickets, refund
 | `EMBEDDING_MODEL` | `gemini-embedding-001` | Policy embeddings (768 dimensions) |
 | `TAVILY_API_KEY` | none | Web search; without it the tool says it is unavailable |
 | `RATE_LIMIT_PER_MINUTE` | `20` | Chat messages per user per minute |
+| `DEMO_LOGIN` | `false` | Allow demo sign-in with an email and record id. Sample data only |
 
 Image uploads need a chat model that accepts images (Gemini does).
 
@@ -235,6 +238,9 @@ uv run python -m music_support.mcp_tickets
   `customer_id` the model sends.
 - **Hidden is not the same as safe.** Tools are hidden per role, and each sensitive tool
   also checks the role itself.
+- **Demo sign-in is opt-in.** An email plus a record id is not a secret, so sign-in is off
+  unless `DEMO_LOGIN=true`. Put real auth (password hashes or an identity provider) in
+  `auth.py` before using real customer data.
 - **Refunds and emails need a person.** They pause the graph until a rep decides. A rep
   can change a refund's arguments but not turn it into another action. Postgres enforces
   one refund per invoice. An approved refund is recorded for billing to pay out and an

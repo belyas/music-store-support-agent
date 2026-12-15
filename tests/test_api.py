@@ -95,6 +95,20 @@ async def test_rep_login(db_pool):
 
 
 @needs_postgres
+async def test_only_support_agents_sign_in_as_reps(db_pool):
+    async with running(make_app(use_database=True)) as client:
+        manager = {"email": "nancy@chinookcorp.com", "account_number": 2}  # Sales Manager
+        assert (await client.post("/api/auth/login", json=manager)).status_code == 401
+
+
+async def test_sign_in_is_off_without_demo_login(settings_env):
+    settings_env(DEMO_LOGIN="false")
+    async with running(make_app()) as client:
+        response = await client.post("/api/auth/login", json=REP)
+    assert response.status_code == 403 and "DEMO_LOGIN" in response.json()["detail"]
+
+
+@needs_postgres
 async def test_wrong_credentials_rejected_and_throttled(db_pool):
     async with running(make_app(use_database=True)) as client:
         wrong = {**CUSTOMER, "account_number": 2}

@@ -77,6 +77,15 @@ async def db_pool():
 
 
 @pytest.fixture(autouse=True)
+def demo_login(monkeypatch):
+    # Sign-in is off by default (DEMO_LOGIN); the tests use the demo accounts.
+    monkeypatch.setenv("DEMO_LOGIN", "true")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def offline_classifier(monkeypatch):
     # The agent triages every message with a real LLM by default. Swap in the
     # scripted classifier so no test can reach a provider by accident.
