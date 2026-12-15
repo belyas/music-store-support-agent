@@ -6,12 +6,16 @@ Run once after creating the database::
 
 Tables and columns are renamed to snake_case (``InvoiceLine.UnitPrice`` becomes
 ``invoice_line.unit_price``) so neither people nor the LLM have to quote
-identifiers in SQL. The script is idempotent: it drops and recreates the
-Chinook tables, and never touches the app's own tables.
+identifiers in SQL. It drops and recreates the Chinook tables. Once the app
+has run, its own tables (refunds, tickets...) point at Chinook rows, so the
+script then refuses unless ``--reset`` is given, which also drops those tables::
+
+    uv run python -m music_support.db.seed --reset
 """
 
 from __future__ import annotations
 
+import argparse
 import re
 import sqlite3
 from pathlib import Path
@@ -71,13 +75,33 @@ def build_schema(src: sqlite3.Connection) -> tuple[list[str], list[str]]:
     return creates, foreign_keys
 
 
-def seed(database_url: str | None = None, sqlite_path: Path = SQLITE_PATH) -> dict[str, int]:
+# The app's tables with foreign keys into Chinook, children first. The app
+# recreates them (empty) on its next start.
+APP_TABLES = ["ticket_note", "support_ticket", "refund", "outbox_email", "approval"]
+
+
+class AppDataExists(RuntimeError):
+    pass
+
+
+def seed(
+    database_url: str | None = None, sqlite_path: Path = SQLITE_PATH, reset: bool = False
+) -> dict[str, int]:
     """Recreate the Chinook tables in Postgres and copy every row. Returns row counts."""
     src = sqlite3.connect(sqlite_path)
     creates, foreign_keys = build_schema(src)
     counts: dict[str, int] = {}
 
     with psycopg.connect(database_url or get_settings().database_url) as conn:
+        existing = [t for t in APP_TABLES if conn.execute("SELECT to_regclass(%s)", (t,)).fetchone()[0]]
+        if existing and not reset:
+            # DROP ... CASCADE below would silently remove these tables' foreign keys,
+            # leaving refunds pointing at invoices that may no longer match.
+            raise AppDataExists(
+                f"App tables exist ({', '.join(existing)}). Re-run with --reset to drop them too."
+            )
+        for table in existing:
+            conn.execute(f"DROP TABLE {table} CASCADE")
         for table in reversed(TABLES):
             conn.execute(f"DROP TABLE IF EXISTS {snake(table)} CASCADE")
         for statement in creates:
@@ -109,5 +133,13 @@ def seed(database_url: str | None = None, sqlite_path: Path = SQLITE_PATH) -> di
 
 
 if __name__ == "__main__":
-    for table, count in seed().items():
+    parser = argparse.ArgumentParser(description="Load the Chinook sample data into Postgres.")
+    parser.add_argument(
+        "--reset", action="store_true", help="also drop the app's tables (refunds, tickets...)"
+    )
+    try:
+        counts = seed(reset=parser.parse_args().reset)
+    except AppDataExists as error:
+        raise SystemExit(str(error)) from None
+    for table, count in counts.items():
         print(f"{table:<15} {count:>6} rows")

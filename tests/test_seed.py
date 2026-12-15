@@ -1,9 +1,10 @@
 import sqlite3
 
 import psycopg
+import pytest
 
 from music_support.config import get_settings
-from music_support.db.seed import SQLITE_PATH, pg_type, snake
+from music_support.db.seed import SQLITE_PATH, AppDataExists, pg_type, seed, snake
 from tests.conftest import needs_postgres
 
 
@@ -33,3 +34,13 @@ def test_identity_sequences_continue_after_seed():
     with psycopg.connect(get_settings().database_url) as conn:
         max_id = conn.execute("SELECT max(invoice_id) FROM invoice").fetchone()[0]
         assert conn.execute("SELECT last_value FROM invoice_invoice_id_seq").fetchone()[0] == max_id
+
+
+@needs_postgres
+async def test_reseeding_refuses_while_app_tables_exist(db_pool):
+    from music_support.db.schema import ensure_app_schema
+
+    await ensure_app_schema()  # what the app does on startup
+    # Without --reset the seed must stop before dropping anything.
+    with pytest.raises(AppDataExists, match="--reset"):
+        seed()

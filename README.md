@@ -188,7 +188,7 @@ Then:
 ```bash
 uv sync
 cp .env.example .env          # add GOOGLE_API_KEY (and TAVILY_API_KEY for web search)
-uv run python -m music_support.db.seed      # load the Chinook store data
+uv run python -m music_support.db.seed      # load the Chinook store data (--reset later also clears refunds and tickets)
 uv run python -m music_support.rag.ingest   # embed the policy handbook
 uv run uvicorn music_support.api.app:app --reload
 ```
