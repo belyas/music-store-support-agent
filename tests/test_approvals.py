@@ -3,6 +3,7 @@ import uuid
 
 import pytest
 from fastapi import HTTPException
+from psycopg.types.json import Jsonb
 
 from music_support.api.staff import Decision, resume_command, to_resume
 from music_support.api.turns import WAITING_FOR_APPROVAL
@@ -355,3 +356,24 @@ async def test_renewal_errors_never_skip_the_release(fake_redis, monkeypatch):
     async with thread_lock(fake_redis, "flaky"):
         await asyncio.sleep(0.35)  # at least one renewal fails
     assert not await module.is_busy(fake_redis, "flaky")
+
+
+@needs_postgres
+async def test_older_approvals_get_their_interrupt_key(threads, db_pool):
+    from music_support.db.schema import ensure_app_schema
+
+    thread = uuid.uuid4().hex
+    threads.append(thread)
+    old = approvals.Approval(
+        thread_key=f"customer:1:{thread}",
+        interrupts=[{"id": f"b-{thread}", "actions": [REFUND]}, {"id": f"a-{thread}", "actions": [EMAIL]}],
+        context={},
+    )
+    # Saved the way approvals were before interrupt_key existed.
+    await fetch_all(
+        "INSERT INTO approval (approval_id, thread_key, interrupts, context) VALUES (%s, %s, %s, %s) RETURNING 1",
+        (old.approval_id, old.thread_key, Jsonb(old.interrupts), Jsonb({})),
+    )
+    await ensure_app_schema()
+    _, created = await approvals.create(old)
+    assert not created  # matched the upgraded row instead of adding a second one

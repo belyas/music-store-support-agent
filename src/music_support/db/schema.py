@@ -74,6 +74,14 @@ APP_SCHEMA = [
     "ALTER TABLE approval ADD COLUMN IF NOT EXISTS claim_token text",
     # The pause an approval answers, as one value: makes creating it idempotent.
     "ALTER TABLE approval ADD COLUMN IF NOT EXISTS interrupt_key text UNIQUE",
+    # Fill it in for approvals saved before it existed (same format as approvals.create),
+    # or rebuilding one from the chat history would add a duplicate card.
+    """
+    UPDATE approval SET interrupt_key = (
+        SELECT string_agg(i ->> 'id', ',' ORDER BY i ->> 'id') FROM jsonb_array_elements(interrupts) AS i
+    )
+    WHERE interrupt_key IS NULL
+    """,
 ]
 
 
