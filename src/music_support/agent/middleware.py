@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
-from langchain.messages import HumanMessage, SystemMessage
+from langchain.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain.tools import BaseTool
 from langchain_core.language_models import BaseChatModel
 from langgraph.runtime import Runtime
@@ -181,3 +181,21 @@ class ModelRouter(AgentMiddleware):
         self, request: ModelRequest, handler: Callable[[ModelRequest], Awaitable[ModelResponse]]
     ) -> ModelResponse:
         return await handler(self._route(request))
+
+
+class EmptyToolResult(AgentMiddleware):
+    """A tool that returns ``[]`` becomes a tool message whose content is an empty
+    list, and Groq rejects that with a 400. Send the model "No results." instead."""
+
+    @staticmethod
+    def _fill(result: Any) -> Any:
+        # Tools can also return a Command (request_human_agent): leave those alone.
+        if isinstance(result, ToolMessage) and result.content == []:
+            result.content = "No results."
+        return result
+
+    def wrap_tool_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
+        return self._fill(handler(request))
+
+    async def awrap_tool_call(self, request: Any, handler: Callable[[Any], Awaitable[Any]]) -> Any:
+        return self._fill(await handler(request))

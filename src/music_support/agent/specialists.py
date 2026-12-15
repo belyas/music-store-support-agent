@@ -15,7 +15,7 @@ from langchain.tools import BaseTool, ToolRuntime, tool
 from langchain_core.language_models import BaseChatModel
 
 from music_support.agent.context import SupportContext
-from music_support.agent.middleware import RoleBasedAccess
+from music_support.agent.middleware import EmptyToolResult, RoleBasedAccess
 from music_support.agent.prompts import BILLING_PROMPT, CATALOG_PROMPT, POLICY_PROMPT
 from music_support.tools.account import ACCOUNT_TOOLS
 from music_support.tools.catalog import CATALOG_TOOLS
@@ -29,7 +29,7 @@ def _specialist(model: BaseChatModel, prompt: str, tools: Sequence[BaseTool], mi
         tools=list(tools),
         system_prompt=prompt,
         context_schema=SupportContext,
-        middleware=list(middleware),
+        middleware=[EmptyToolResult(), *middleware],
     )
 
 

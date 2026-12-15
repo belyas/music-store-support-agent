@@ -1,7 +1,9 @@
 from langchain.messages import ToolMessage
+from langchain.tools import tool
 
 from music_support.agent.builder import build_support_agent
 from music_support.agent.context import SupportContext
+from music_support.agent.specialists import _specialist
 from tests.conftest import needs_postgres
 from tests.fakes import scripted, tool_call
 from tests.helpers import fake_classifier
@@ -56,3 +58,17 @@ async def test_billing_specialist_receives_customer_context(db_pool, monkeypatch
     assert seen == [LUIS]  # the specialist's tool saw the signed-in customer
     assert specialist_answer == "Billing: here are the invoices."
     assert final == "Here is what billing found."
+
+
+async def test_empty_tool_result_reaches_the_model_as_text():
+    # Groq rejects a tool message whose content is an empty list.
+    @tool
+    async def find_nothing(query: str) -> list[dict]:
+        """Always finds nothing."""
+        return []
+
+    model = scripted(tool_call("find_nothing", {"query": "AC/DC"}), "Nothing found.")
+    await _specialist(model, "prompt", [find_nothing]).ainvoke({"messages": [("user", "AC/DC albums?")]})
+    tool_message = model.calls[1]["messages"][-1]
+    assert isinstance(tool_message, ToolMessage)
+    assert tool_message.content == "No results."

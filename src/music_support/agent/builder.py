@@ -13,7 +13,7 @@ from langchain_core.language_models import BaseChatModel
 from music_support.agent.classifier import build_classifier
 from music_support.agent.context import SupportContext
 from music_support.agent.context_window import DropOldImages, summarization, trim_tool_output
-from music_support.agent.middleware import ModelRouter, RoleBasedAccess, TriageMiddleware
+from music_support.agent.middleware import EmptyToolResult, ModelRouter, RoleBasedAccess, TriageMiddleware
 from music_support.agent.prompts import COORDINATOR_PROMPT
 from music_support.agent.specialists import build_specialist_tools
 from music_support.agent.state import SupportState
@@ -66,6 +66,7 @@ def build_support_agent(
             summarization(model, max_tokens=summary_after_tokens),
             trim_tool_output(max_tokens=trim_tools_after_tokens),
             DropOldImages(),
+            EmptyToolResult(),
             # Pause before refunds and emails. The graph stops with an interrupt and
             # its state is checkpointed; a support rep later resumes the same thread
             # with approve / edit / reject (see api/staff.py).
