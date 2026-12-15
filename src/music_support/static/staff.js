@@ -113,20 +113,45 @@ function renderCard(approval) {
   updateCount();
 }
 
+const QUEUE_REFRESH_MS = 30_000;
+let refreshTimer = null;
+
+// Show what is open right now: add new cards, drop ones no longer open (another
+// rep took them). Cards this rep is submitting or just finished are left alone.
+async function refreshQueue() {
+  let open;
+  try {
+    open = await request("/api/staff/approvals");
+  } catch {
+    return; // offline or signed out; the next tick or the events handle it
+  }
+  const ids = new Set(open.map((a) => `approval-${a.approval_id}`));
+  for (const card of [...cards.children]) {
+    const busy = card.classList.contains("done") || card.querySelector("button[type=submit]")?.disabled;
+    if (!ids.has(card.id) && !busy) card.remove();
+  }
+  for (const approval of open) renderCard(approval);
+  updateCount();
+}
+
 function connectEvents() {
   // EventSource reconnects by itself after network drops; the server's
   // "retry:" line sets the delay. Refreshing the list on (re)connect covers
   // anything published while we were disconnected.
   events = new EventSource("/api/staff/events");
-  events.onopen = async () => {
+  events.onopen = () => {
     live.dataset.state = "live";
     live.textContent = "live";
-    for (const approval of await request("/api/staff/approvals")) renderCard(approval);
+    refreshQueue();
   };
+  // Events only cover changes someone makes. A claim whose lease runs out (a rep's
+  // server died mid-decision) reopens silently, so reload the queue now and then.
+  refreshTimer = setInterval(refreshQueue, QUEUE_REFRESH_MS);
   // The server ends the stream with this event once the session is gone.
   events.addEventListener("signed-out", () => {
     events.close();
     events = null;
+    clearInterval(refreshTimer);
     cards.replaceChildren();
     updateCount();
     show({ role: "guest" });
@@ -181,6 +206,7 @@ signOut.addEventListener("click", async () => {
   await fetch("/api/auth/logout", { method: "POST" });
   events?.close();
   events = null;
+  clearInterval(refreshTimer);
   cards.replaceChildren();
   show({ role: "guest" });
 });
