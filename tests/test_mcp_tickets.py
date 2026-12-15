@@ -89,16 +89,17 @@ async def test_ticket_lifecycle_over_mcp(db_pool):
     await ensure_app_schema()
     # Open and close the MCP session in this same task: the stdio client uses anyio
     # cancel scopes, which must be exited by the task that entered them.
+    thread = f"test-{uuid.uuid4().hex}"
     async with AsyncExitStack() as stack:
         try:
-            await check_lifecycle(await open_ticket_tools(stack))
+            await check_lifecycle(await open_ticket_tools(stack), thread)
         finally:
+            # Only this run's tickets: never other runs' or real ones.
             async with db_pool.connection() as conn:
-                await conn.execute("DELETE FROM support_ticket WHERE thread_id LIKE 'test-%'")
+                await conn.execute("DELETE FROM support_ticket WHERE thread_id = %s", (thread,))
 
 
-async def check_lifecycle(ticket_tools):
-    thread = f"test-{uuid.uuid4().hex}"
+async def check_lifecycle(ticket_tools, thread: str):
     # The model tries to file the ticket for customer 7; the session says customer 1.
     created = await call(
         ticket_tools, LUIS, thread, "create_ticket",

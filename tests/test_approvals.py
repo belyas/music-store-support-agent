@@ -80,14 +80,22 @@ async def test_store_claim_is_exclusive_and_leases_expire(threads):
     assert (await approvals.get(approval.approval_id)).status == "pending"
 
 
+# Unique per run, so cleanup can't touch emails from other runs or real ones.
+SUBJECT = f"test-{uuid.uuid4().hex[:8]}"
+
+
 @pytest.fixture
 async def invoice(db_pool):
-    """One of customer 1's invoices; any refund written by a test is removed afterwards."""
-    [row] = await fetch_all("SELECT min(invoice_id) AS id FROM invoice WHERE customer_id = 1")
+    """One of customer 1's invoices that has no refund yet, so any refund on it
+    afterwards is the test's own and is the only one removed."""
+    [row] = await fetch_all(
+        "SELECT min(invoice_id) AS id FROM invoice i WHERE customer_id = 1"
+        " AND NOT EXISTS (SELECT 1 FROM refund r WHERE r.invoice_id = i.invoice_id)"
+    )
     yield row["id"]
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM refund WHERE invoice_id = %s", (row["id"],))
-        await conn.execute("DELETE FROM outbox_email WHERE customer_id = 1 AND subject LIKE 'test-%%'")
+        await conn.execute("DELETE FROM outbox_email WHERE subject LIKE %s", (f"{SUBJECT}%",))
 
 
 async def pending_for(rep, thread: str) -> list[dict]:
@@ -146,7 +154,7 @@ async def test_refund_waits_for_rep_and_edit_changes_the_amount(invoice, threads
 @needs_postgres
 async def test_rejected_email_is_never_sent(invoice, threads):
     app = make_app(
-        tool_call("send_email", {"subject": "test-confirmation", "body": "Hi"}),
+        tool_call("send_email", {"subject": SUBJECT, "body": "Hi"}),
         "Understood, I won't send it.",
         use_database=True,
     )
@@ -161,14 +169,14 @@ async def test_rejected_email_is_never_sent(invoice, threads):
         decision = {"decisions": [{"type": "reject", "message": "Not needed"}]}
         resolved = await rep.post(f"/api/staff/approvals/{pending['approval_id']}", json=decision)
         assert resolved.json()["reply"] == "Understood, I won't send it."
-    assert await fetch_all("SELECT 1 FROM outbox_email WHERE subject = 'test-confirmation'") == []
+    assert await fetch_all("SELECT 1 FROM outbox_email WHERE subject = %s", (SUBJECT,)) == []
 
 
 @needs_postgres
 async def test_stale_approval_never_settles_a_later_pause(invoice, threads):
     # Pause A (an email), then after A is decided the agent pauses again for B (a refund).
     app = make_app(
-        tool_call("send_email", {"subject": "test-a", "body": "a"}, call_id="a"),
+        tool_call("send_email", {"subject": f"{SUBJECT}-a", "body": "a"}, call_id="a"),
         tool_call("issue_refund", {"invoice_id": invoice, "reason": "b"}, call_id="b"),
         "done",
         use_database=True,
