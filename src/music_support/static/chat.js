@@ -103,6 +103,9 @@ document.getElementById("attachment-remove").addEventListener("click", clearAtta
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  // Enter calls requestSubmit(), which ignores the disabled Send button: without
+  // this guard a second Enter would send while the first message is still running.
+  if (send.disabled) return;
   const text = input.value.trim();
   if (!text) return;
   const image = attached;
@@ -153,11 +156,12 @@ async function loadHistory() {
   const history = await fetchHistory();
   if (!history) return;
   renderHistory(history);
-  if (history.pending_approval) waitForApproval();
+  if (history.status !== "idle") waitForApproval();
 }
 
 // While a refund or email waits for a support rep, the thread is locked. Poll
-// every few seconds and show the assistant's answer once the rep has decided.
+// every few seconds until the thread is "idle": not just until the rep decided
+// ("processing" means the assistant is still writing its answer to the decision).
 let waiting = null;
 function waitForApproval() {
   if (waiting) return;
@@ -167,7 +171,7 @@ function waitForApproval() {
   waiting = setInterval(async () => {
     if (threadId !== pollingThread) return stopWaiting(notice); // user started a new chat
     const history = await fetchHistory();
-    if (history && !history.pending_approval) {
+    if (history && history.status === "idle") {
       stopWaiting(notice);
       renderHistory(history);
     }

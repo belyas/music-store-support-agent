@@ -49,7 +49,7 @@ async def test_thread_keeps_conversation_history():
         history = (await client.get(f"/api/chat/{thread}/history")).json()
     assert [m["role"] for m in history["messages"]] == ["user", "assistant", "user", "assistant"]
     assert history["messages"][-1]["text"] == "Your name is Ana."
-    assert history["pending_approval"] is False
+    assert history["status"] == "idle"
 
 
 async def test_guest_gets_session_cookie():

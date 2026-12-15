@@ -56,7 +56,7 @@ flowchart LR
         chinook[("Chinook store data")]
         vectors[("Policy embeddings")]
         checkpoints[("Saved chats: LangGraph checkpoints")]
-        apptables[("Tickets, refunds, emails")]
+        apptables[("Approvals, tickets, refunds, emails")]
     end
 
     subgraph Redis["Redis"]
@@ -64,6 +64,7 @@ flowchart LR
         limits[("Rate limits")]
         cache[("LLM and tool cache")]
         pubsub(["Approval pub/sub"])
+        locks[("One run per chat lock")]
     end
 
     mcp["MCP ticket server, stdio"]
@@ -74,6 +75,7 @@ flowchart LR
     staff --> staffapi
     auth --> sessions
     chatapi --> limits
+    chatapi --> locks
     chatapi --> coordinator
     staffapi --> coordinator
     coordinator --> billing & catalog & policy
@@ -110,7 +112,7 @@ flowchart TD
     strong & fast --> trim["Drop old tool output and images, call the model"]
     trim --> tools{"Tool call?"}
     tools -- "specialist, ticket, search" --> run["Run tool"] --> summ
-    tools -- "refund or email" --> pause["Pause: approval saved in Redis and pushed to staff"]
+    tools -- "refund or email" --> pause["Pause: approval saved in Postgres, pushed to staff over Redis"]
     tools -- none --> reply["Reply saved to Postgres"]
 ```
 
@@ -121,6 +123,7 @@ sequenceDiagram
     actor C as Customer
     participant API as FastAPI
     participant A as Agent
+    participant P as Postgres
     participant R as Redis
     actor S as Support rep
 
@@ -128,14 +131,17 @@ sequenceDiagram
     API->>A: run turn as this customer
     A->>A: policy and billing specialists check the claim
     A-->>API: interrupt before issue_refund
-    API->>R: save approval and publish "created"
+    API->>P: save approval with the interrupt id
+    API->>R: publish "created"
     R-->>S: SSE event, card appears on /staff
     API-->>C: A rep needs to approve this
     S->>API: approve, edit or reject
-    API->>A: resume the same thread with the decision, as the customer
+    API->>P: claim the approval, one rep wins
+    API->>A: resume that exact interrupt, as the customer, holding the chat lock
     A-->>API: outcome message
+    API->>P: mark resolved
     API->>R: publish "resolved"
-    C->>API: chat polls history and shows the outcome
+    C->>API: chat polls history until the thread is idle
 ```
 
 ## Built step by step
@@ -232,6 +238,12 @@ uv run python -m music_support.mcp_tickets
 - **Money moves only with a person.** Refunds and emails pause the graph until a rep
   decides. A rep can change a refund's arguments but not turn it into another action.
   Postgres enforces one refund per invoice.
+- **A decision settles only its own request.** Approvals live in Postgres with the id of the
+  exact pause they answer. If that pause is gone, the approval is marked stale instead of
+  being applied to whatever the chat is waiting on now. A claim that is never finished
+  (a crash) opens up again after 10 minutes.
+- **One run per chat.** New messages and rep decisions take the same Redis lock, so two
+  tabs can't write competing branches of one conversation.
 - **Chats can't be opened by guessing ids.** Thread ids are namespaced by the session
   owner, so a stolen or guessed thread id shows nothing.
 - **Uploads are checked.** Type, file signature and size are validated before an image
@@ -257,10 +269,10 @@ Chinook data, then runs ruff and pytest.
 src/music_support/
 ├── agent/          coordinator, specialists, prompts, middleware, state, context
 ├── api/            FastAPI app, session deps, staff API, attachments
-├── db/             connection pool, Chinook seed, app tables
+├── db/             connection pool, Chinook seed, app tables, approvals
 ├── mcp_tickets/    MCP ticket server and the client wiring
 ├── rag/            handbook chunking, ingest and pgvector search
-├── redis_ops/      sessions, rate limits, cache, approvals
+├── redis_ops/      sessions, rate limits, cache, chat locks, approval events
 ├── tools/          catalog, account, policies, web, actions, staff, escalation
 └── static/         customer chat and staff console (plain HTML, CSS, JS)
 data/               Chinook SQLite source and the policy handbook

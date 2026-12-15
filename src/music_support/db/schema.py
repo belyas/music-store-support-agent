@@ -42,6 +42,21 @@ APP_SCHEMA = [
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS approval (
+        approval_id text PRIMARY KEY,
+        thread_key  text NOT NULL,
+        -- The exact paused steps this approval answers: [{"id": interrupt id, "actions": [...]}].
+        interrupts  jsonb NOT NULL,
+        context     jsonb NOT NULL,  -- the customer's SupportContext, to resume as them
+        triage      jsonb,
+        status      text NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'processing', 'resolved', 'stale')),
+        claimed_at  timestamptz,
+        created_at  timestamptz NOT NULL DEFAULT now(),
+        resolved_at timestamptz
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS outbox_email (
         email_id    integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
         customer_id integer NOT NULL REFERENCES customer (customer_id),

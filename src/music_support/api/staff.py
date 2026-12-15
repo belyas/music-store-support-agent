@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from dataclasses import asdict
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -13,8 +12,10 @@ from langgraph.types import Command
 from pydantic import BaseModel
 
 from music_support.api.deps import RepDep
-from music_support.api.turns import run_turn
-from music_support.redis_ops import approvals
+from music_support.api.turns import pending_interrupt_ids, run_turn
+from music_support.db import approvals
+from music_support.redis_ops import approvals as notify
+from music_support.redis_ops.thread_lock import ThreadBusy, thread_lock
 
 router = APIRouter(prefix="/api/staff", tags=["staff"])
 
@@ -50,37 +51,73 @@ def to_resume(decision: Decision, action: dict) -> dict:
 
 
 @router.get("/approvals")
-async def list_approvals(request: Request, rep: RepDep) -> list[dict]:
-    return [asdict(a) for a in await approvals.list_pending(request.app.state.redis)]
+async def list_approvals(rep: RepDep) -> list[dict]:
+    return [a.to_dict() for a in await approvals.list_pending()]
+
+
+def resume_command(approval: approvals.Approval, decisions: list[dict]) -> Command:
+    """Map the decisions onto the interrupts they answer, by interrupt id.
+
+    A bare Command(resume=...) applies to whatever pause the thread has *now*;
+    keying it by id means a decision can only ever settle the pause it was made for.
+    """
+    resume, start = {}, 0
+    for interrupt in approval.interrupts:
+        count = len(interrupt["actions"])
+        resume[interrupt["id"]] = {"decisions": decisions[start : start + count]}
+        start += count
+    return Command(resume=resume)
 
 
 @router.post("/approvals/{approval_id}", response_model=DecisionResult)
 async def decide(approval_id: str, body: DecisionRequest, request: Request, rep: RepDep) -> DecisionResult:
-    redis = request.app.state.redis
-    approval = await approvals.get(redis, approval_id)
+    redis, agent = request.app.state.redis, request.app.state.agent
+    approval = await approvals.get(approval_id)
     if approval is None:
         raise HTTPException(status_code=404, detail="Approval not found.")
     if len(body.decisions) != len(approval.actions):
         raise HTTPException(status_code=422, detail=f"Expected {len(approval.actions)} decisions.")
-    resume = [to_resume(d, a) for d, a in zip(body.decisions, approval.actions, strict=True)]
+    decisions = [to_resume(d, a) for d, a in zip(body.decisions, approval.actions, strict=True)]
 
-    if not await approvals.claim(redis, approval_id):
+    if await approvals.claim(approval_id) is None:
         raise HTTPException(status_code=409, detail="Another rep already handled this request.")
     try:
-        # Resume the paused run: same thread, and the customer's own context, so
-        # the refund tool acts on the customer's account, not the rep's.
-        turn = await run_turn(
-            request.app.state.agent,
-            redis,
-            Command(resume={"decisions": resume}),
-            approval.thread_key,
-            approval.support_context,
-        )
-    except Exception:
-        await approvals.release(redis, approval_id)  # don't lose the request on a crash
+        async with thread_lock(redis, approval.thread_key):
+            if not approval.interrupt_ids <= await pending_interrupt_ids(agent, approval.thread_key):
+                # The pause this approval was made for is gone (already decided). Never
+                # apply the decision to whatever the thread is waiting on now.
+                await approvals.finish(approval_id, "stale")
+                await notify.publish(redis, "resolved", approval.to_dict())
+                raise HTTPException(status_code=409, detail="This request is out of date.")
+            # Resume as the customer, so the refund tool acts on their account, not the rep's.
+            turn = await run_turn(
+                agent,
+                redis,
+                resume_command(approval, decisions),
+                approval.thread_key,
+                approval.support_context,
+            )
+    except ThreadBusy:
+        await approvals.release(approval_id)
+        raise HTTPException(status_code=409, detail="That chat is busy, try again in a moment.") from None
+    except HTTPException:
         raise
-    await approvals.publish(redis, "resolved", approval)
+    except BaseException:
+        # Also on cancellation (client gone, server shutting down). If the pause is
+        # still there the decision never went through: put the approval back.
+        # Otherwise it did, and the approval is done.
+        await asyncio.shield(_recover(agent, approval))
+        raise
+    await approvals.finish(approval_id)
+    await notify.publish(redis, "resolved", approval.to_dict())
     return DecisionResult(reply=turn.reply, pending_approval=turn.pending_approval)
+
+
+async def _recover(agent, approval: approvals.Approval) -> None:
+    if approval.interrupt_ids <= await pending_interrupt_ids(agent, approval.thread_key):
+        await approvals.release(approval.approval_id)
+    else:
+        await approvals.finish(approval.approval_id)
 
 
 @router.get("/events")
@@ -89,7 +126,7 @@ async def events(request: Request, rep: RepDep) -> StreamingResponse:
 
     async def stream() -> AsyncIterator[str]:
         pubsub = request.app.state.redis.pubsub()
-        await pubsub.subscribe(approvals.CHANNEL)
+        await pubsub.subscribe(notify.CHANNEL)
         try:
             yield "retry: 3000\n\n"  # tells the browser how soon to reconnect if dropped
             while not await request.is_disconnected():
@@ -102,7 +139,7 @@ async def events(request: Request, rep: RepDep) -> StreamingResponse:
         except asyncio.CancelledError:  # client went away mid-wait
             pass
         finally:
-            await pubsub.unsubscribe(approvals.CHANNEL)
+            await pubsub.unsubscribe(notify.CHANNEL)
             await pubsub.aclose()
 
     return StreamingResponse(

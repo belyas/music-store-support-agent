@@ -35,13 +35,14 @@ from music_support.api.deps import (
     thread_key,
 )
 from music_support.api.staff import router as staff_router
-from music_support.api.turns import config_for, is_waiting_for_approval, run_turn
+from music_support.api.turns import ThreadStatus, config_for, pending_interrupt_ids, run_turn, thread_status
 from music_support.config import get_settings
 from music_support.db import pool
 from music_support.db.schema import ensure_app_schema
 from music_support.mcp_tickets.client import open_ticket_tools
 from music_support.redis_ops import sessions
 from music_support.redis_ops.client import set_redis
+from music_support.redis_ops.thread_lock import ThreadBusy, thread_lock
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,9 @@ class HistoryMessage(BaseModel):
 
 class History(BaseModel):
     messages: list[HistoryMessage]
-    pending_approval: bool
+    # pending_approval: waiting for a rep. processing: a run is still writing the
+    # reply. idle: the history is complete.
+    status: ThreadStatus
 
 
 class LoginRequest(BaseModel):
@@ -165,21 +168,23 @@ def create_app(
         await enforce_rate_limit(request, f"chat:{session.owner}", get_settings().rate_limit_per_minute)
         thread_id = body.thread_id or uuid.uuid4().hex
         key = thread_key(session, thread_id)
-        agent = request.app.state.agent
-        # A thread paused for approval must not take new input: a new message would
-        # start a fresh run and leave the paused tool call without an answer.
-        if await is_waiting_for_approval(agent, key):
-            raise HTTPException(
-                status_code=409, detail="Please wait: a support rep is reviewing your request."
-            )
-        # Only the new message is sent: the checkpointer reloads the earlier turns.
-        turn = await run_turn(
-            agent,
-            request.app.state.redis,
-            {"messages": [user_message(body.message, body.image)]},
-            key,
-            session.context,
-        )
+        agent, redis = request.app.state.agent, request.app.state.redis
+        try:
+            # The lock is held from the check below until the reply is saved, so no
+            # other message or rep decision can run on this thread in between.
+            async with thread_lock(redis, key):
+                # A thread paused for approval must not take new input: a new message
+                # would start a fresh run and leave the paused tool call unanswered.
+                if await pending_interrupt_ids(agent, key):
+                    raise HTTPException(
+                        status_code=409, detail="Please wait: a support rep is reviewing your request."
+                    )
+                # Only the new message is sent: the checkpointer reloads the earlier turns.
+                turn = await run_turn(
+                    agent, redis, {"messages": [user_message(body.message, body.image)]}, key, session.context
+                )
+        except ThreadBusy:
+            raise HTTPException(status_code=409, detail="Still working on your previous message.") from None
         return ChatResponse(
             reply=turn.reply,
             thread_id=thread_id,
@@ -190,7 +195,8 @@ def create_app(
 
     @app.get("/api/chat/{thread_id}/history", response_model=History)
     async def history(thread_id: str, request: Request, session: SessionDep) -> History:
-        state = await request.app.state.agent.aget_state(config_for(thread_key(session, thread_id)))
+        key = thread_key(session, thread_id)
+        state = await request.app.state.agent.aget_state(config_for(key))
         # Show only what a person would see: skip tool calls and raw tool output.
         messages = []
         for m in state.values.get("messages", []):
@@ -200,7 +206,10 @@ def create_app(
                 messages.append(HistoryMessage(role="user", text=m.text, image=has_image(m)))
             elif isinstance(m, AIMessage) and m.text and not m.tool_calls:
                 messages.append(HistoryMessage(role="assistant", text=m.text))
-        return History(messages=messages, pending_approval=bool(state.interrupts))
+        return History(
+            messages=messages,
+            status=await thread_status(request.app.state.agent, request.app.state.redis, key),
+        )
 
     app.include_router(staff_router)
 

@@ -1,13 +1,13 @@
-import json
+import uuid
 
 import pytest
 from fastapi import HTTPException
 
-from music_support.agent.context import SupportContext
-from music_support.api.staff import Decision, to_resume
+from music_support.api.staff import Decision, resume_command, to_resume
 from music_support.api.turns import WAITING_FOR_APPROVAL
+from music_support.db import approvals
 from music_support.db.pool import fetch_all
-from music_support.redis_ops import approvals
+from music_support.redis_ops.thread_lock import ThreadBusy, thread_lock
 from tests.conftest import needs_postgres
 from tests.fakes import tool_call
 from tests.helpers import make_app, running
@@ -15,31 +15,7 @@ from tests.helpers import make_app, running
 CUSTOMER = {"email": "luisg@embraer.com.br", "account_number": 1}
 REP = {"email": "jane@chinookcorp.com", "account_number": 3}
 REFUND = {"name": "issue_refund", "args": {"invoice_id": 1, "reason": "dup"}}
-
-
-def make_approval(**overrides) -> approvals.Approval:
-    return approvals.Approval(
-        thread_key="customer:1:t",
-        context={"role": "customer", "user_id": 1, "name": "Luís"},
-        actions=[REFUND],
-        **overrides,
-    )
-
-
-async def test_create_publishes_and_claim_is_exclusive(fake_redis):
-    pubsub = fake_redis.pubsub()
-    await pubsub.subscribe(approvals.CHANNEL)
-    await pubsub.get_message(timeout=1)  # subscribe confirmation
-
-    approval = await approvals.create(fake_redis, make_approval())
-    event = json.loads((await pubsub.get_message(timeout=1))["data"])
-    assert event["event"] == "created" and event["approval"]["approval_id"] == approval.approval_id
-
-    assert [a.approval_id for a in await approvals.list_pending(fake_redis)] == [approval.approval_id]
-    assert approval.support_context == SupportContext(role="customer", user_id=1, name="Luís")
-    assert await approvals.claim(fake_redis, approval.approval_id) is True
-    assert await approvals.claim(fake_redis, approval.approval_id) is False  # second rep loses
-    assert await approvals.list_pending(fake_redis) == []
+EMAIL = {"name": "send_email", "args": {"subject": "s", "body": "b"}}
 
 
 def test_decisions_map_to_middleware_format():
@@ -49,6 +25,59 @@ def test_decisions_map_to_middleware_format():
     assert edited["edited_action"]["name"] == "issue_refund"  # name can't be changed by the rep
     with pytest.raises(HTTPException):
         to_resume(Decision(type="edit"), REFUND)
+
+
+def test_resume_is_keyed_by_interrupt_id():
+    approval = approvals.Approval(
+        thread_key="t",
+        interrupts=[{"id": "i1", "actions": [REFUND]}, {"id": "i2", "actions": [EMAIL, EMAIL]}],
+        context={},
+    )
+    command = resume_command(approval, ["d1", "d2", "d3"])
+    assert command.resume == {"i1": {"decisions": ["d1"]}, "i2": {"decisions": ["d2", "d3"]}}
+
+
+async def test_thread_lock_allows_one_run_at_a_time(fake_redis):
+    async with thread_lock(fake_redis, "t"):
+        with pytest.raises(ThreadBusy):
+            async with thread_lock(fake_redis, "t"):
+                pass
+    async with thread_lock(fake_redis, "t"):  # free again after the first run
+        pass
+
+
+@pytest.fixture
+async def threads(db_pool):
+    """Thread ids used by a test; their approvals are deleted afterwards."""
+    used: list[str] = []
+    yield used
+    async with db_pool.connection() as conn:
+        for thread in used:
+            await conn.execute("DELETE FROM approval WHERE thread_key LIKE %s", (f"%:{thread}",))
+
+
+@needs_postgres
+async def test_store_claim_is_exclusive_and_leases_expire(threads):
+    thread = uuid.uuid4().hex
+    threads.append(thread)
+    approval = await approvals.create(
+        approvals.Approval(
+            thread_key=f"customer:1:{thread}", interrupts=[{"id": "i", "actions": [REFUND]}], context={}
+        )
+    )
+    assert approval.approval_id in {a.approval_id for a in await approvals.list_pending()}
+    assert await approvals.claim(approval.approval_id) is not None
+    assert await approvals.claim(approval.approval_id) is None  # a second rep loses
+    assert approval.approval_id not in {a.approval_id for a in await approvals.list_pending()}
+
+    # The rep's server died mid-decision: once the lease is over, it is open again.
+    await fetch_all(
+        "UPDATE approval SET claimed_at = now() - interval '1 hour' WHERE approval_id = %s RETURNING 1",
+        (approval.approval_id,),
+    )
+    assert await approvals.claim(approval.approval_id) is not None
+    await approvals.release(approval.approval_id)
+    assert (await approvals.get(approval.approval_id)).status == "pending"
 
 
 @pytest.fixture
@@ -61,8 +90,14 @@ async def invoice(db_pool):
         await conn.execute("DELETE FROM outbox_email WHERE customer_id = 1 AND subject LIKE 'test-%%'")
 
 
+async def pending_for(rep, thread: str) -> list[dict]:
+    return [
+        a for a in (await rep.get("/api/staff/approvals")).json() if a["thread_key"].endswith(f":{thread}")
+    ]
+
+
 @needs_postgres
-async def test_refund_waits_for_rep_and_edit_changes_the_amount(invoice):
+async def test_refund_waits_for_rep_and_edit_changes_the_amount(invoice, threads):
     app = make_app(
         tool_call("issue_refund", {"invoice_id": invoice, "reason": "Duplicate charge"}),
         "Your refund has been issued.",
@@ -75,21 +110,23 @@ async def test_refund_waits_for_rep_and_edit_changes_the_amount(invoice):
         first = (await customer.post("/api/chat", json={"message": "Refund my duplicate order"})).json()
         assert first["pending_approval"] is True and first["reply"] == WAITING_FOR_APPROVAL
         thread = first["thread_id"]
+        threads.append(thread)
+        hello = await customer.post("/api/chat", json={"message": "hello?", "thread_id": thread})
+        assert hello.status_code == 409
+        assert (await customer.get(f"/api/chat/{thread}/history")).json()["status"] == "pending_approval"
+        assert (await customer.get("/api/staff/approvals")).status_code == 403  # customers can't list
         assert (
-            await customer.post("/api/chat", json={"message": "hello?", "thread_id": thread})
-        ).status_code == 409
-        assert (await customer.get("/api/staff/approvals")).status_code == 403  # customers can't approve
+            await customer.post("/api/staff/approvals/x", json={"decisions": [{"type": "approve"}]})
+        ).status_code == 403  # nor decide
 
-        [pending] = (await rep.get("/api/staff/approvals")).json()
+        [pending] = await pending_for(rep, thread)
         assert pending["actions"][0]["args"]["invoice_id"] == invoice
         assert pending["context"]["user_id"] == 1
 
-        decision = {
-            "decisions": [
-                {"type": "edit", "args": {"invoice_id": invoice, "reason": "Duplicate", "amount": 0.5}}
-            ]
-        }
-        resolved = await rep.post(f"/api/staff/approvals/{pending['approval_id']}", json=decision)
+        edit = {"type": "edit", "args": {"invoice_id": invoice, "reason": "Duplicate", "amount": 0.5}}
+        resolved = await rep.post(
+            f"/api/staff/approvals/{pending['approval_id']}", json={"decisions": [edit]}
+        )
         assert resolved.json() == {"reply": "Your refund has been issued.", "pending_approval": False}
         again = await rep.post(
             f"/api/staff/approvals/{pending['approval_id']}", json={"decisions": [{"type": "approve"}]}
@@ -97,7 +134,7 @@ async def test_refund_waits_for_rep_and_edit_changes_the_amount(invoice):
         assert again.status_code == 409
 
         history = (await customer.get(f"/api/chat/{thread}/history")).json()
-        assert history["pending_approval"] is False
+        assert history["status"] == "idle"
         assert history["messages"][-1]["text"] == "Your refund has been issued."
 
     [refund] = await fetch_all(
@@ -107,7 +144,7 @@ async def test_refund_waits_for_rep_and_edit_changes_the_amount(invoice):
 
 
 @needs_postgres
-async def test_rejected_email_is_never_sent(invoice):
+async def test_rejected_email_is_never_sent(invoice, threads):
     app = make_app(
         tool_call("send_email", {"subject": "test-confirmation", "body": "Hi"}),
         "Understood, I won't send it.",
@@ -116,9 +153,63 @@ async def test_rejected_email_is_never_sent(invoice):
     async with running(app) as customer, running(app) as rep:
         await customer.post("/api/auth/login", json=CUSTOMER)
         await rep.post("/api/auth/login", json=REP)
-        await customer.post("/api/chat", json={"message": "Email me a confirmation"})
-        [pending] = (await rep.get("/api/staff/approvals")).json()
+        thread = (await customer.post("/api/chat", json={"message": "Email me a confirmation"})).json()[
+            "thread_id"
+        ]
+        threads.append(thread)
+        [pending] = await pending_for(rep, thread)
         decision = {"decisions": [{"type": "reject", "message": "Not needed"}]}
         resolved = await rep.post(f"/api/staff/approvals/{pending['approval_id']}", json=decision)
         assert resolved.json()["reply"] == "Understood, I won't send it."
     assert await fetch_all("SELECT 1 FROM outbox_email WHERE subject = 'test-confirmation'") == []
+
+
+@needs_postgres
+async def test_stale_approval_never_settles_a_later_pause(invoice, threads):
+    # Pause A (an email), then after A is decided the agent pauses again for B (a refund).
+    app = make_app(
+        tool_call("send_email", {"subject": "test-a", "body": "a"}, call_id="a"),
+        tool_call("issue_refund", {"invoice_id": invoice, "reason": "b"}, call_id="b"),
+        "done",
+        use_database=True,
+    )
+    async with running(app) as customer, running(app) as rep:
+        await customer.post("/api/auth/login", json=CUSTOMER)
+        await rep.post("/api/auth/login", json=REP)
+        thread = (await customer.post("/api/chat", json={"message": "go"})).json()["thread_id"]
+        threads.append(thread)
+        [a] = await pending_for(rep, thread)
+        reject = {"decisions": [{"type": "reject", "message": "no"}]}
+        assert (await rep.post(f"/api/staff/approvals/{a['approval_id']}", json=reject)).status_code == 200
+        [b] = await pending_for(rep, thread)
+        assert b["actions"][0]["name"] == "issue_refund"
+
+        # Simulate A coming back (e.g. an old claim whose lease ran out) and a rep approving it.
+        await fetch_all(
+            "UPDATE approval SET status = 'pending' WHERE approval_id = %s RETURNING 1", (a["approval_id"],)
+        )
+        stale = await rep.post(
+            f"/api/staff/approvals/{a['approval_id']}", json={"decisions": [{"type": "approve"}]}
+        )
+        assert stale.status_code == 409 and "out of date" in stale.json()["detail"]
+        assert (await approvals.get(a["approval_id"])).status == "stale"
+        # B is untouched: still waiting, and no refund was made.
+        assert [p["approval_id"] for p in await pending_for(rep, thread)] == [b["approval_id"]]
+    assert await fetch_all("SELECT 1 FROM refund WHERE invoice_id = %s", (invoice,)) == []
+
+
+async def test_busy_thread_rejects_a_second_message():
+    app = make_app("hi")
+    async with running(app) as client:
+        first = (await client.post("/api/chat", json={"message": "hello"})).json()
+        session = client.cookies.get("session")
+        from music_support.agent.context import SupportContext
+        from music_support.api.deps import Session, thread_key
+
+        key = thread_key(Session(token=session, context=SupportContext()), first["thread_id"])
+        async with thread_lock(app.state.redis, key):
+            busy = await client.post("/api/chat", json={"message": "again", "thread_id": first["thread_id"]})
+            status = (await client.get(f"/api/chat/{first['thread_id']}/history")).json()["status"]
+        assert busy.status_code == 409 and "previous message" in busy.json()["detail"]
+        assert status == "processing"  # the page keeps polling while a run holds the thread
+        assert (await client.get(f"/api/chat/{first['thread_id']}/history")).json()["status"] == "idle"
