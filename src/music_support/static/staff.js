@@ -106,20 +106,25 @@ function renderCard(approval) {
 
 const QUEUE_REFRESH_MS = 30_000;
 let refreshTimer = null;
+let liveEvents = 0; // bumped by every event, so a slower list request can tell it is stale
+
+// Cards this rep is submitting or just finished: their own result shows there.
+const isOwnWork = (card) => card.classList.contains("done") || card.querySelector("button[type=submit]")?.disabled;
 
 // Show what is open right now: add new cards, drop ones no longer open (another
-// rep took them). Cards this rep is submitting or just finished are left alone.
+// rep took them).
 async function refreshQueue() {
+  const before = liveEvents;
   let open;
   try {
     open = await request("/api/staff/approvals");
   } catch {
     return; // offline or signed out; the next tick or the events handle it
   }
+  if (liveEvents !== before) return; // an event arrived meanwhile: this list may predate it
   const ids = new Set(open.map((a) => `approval-${a.approval_id}`));
   for (const card of [...cards.children]) {
-    const busy = card.classList.contains("done") || card.querySelector("button[type=submit]")?.disabled;
-    if (!ids.has(card.id) && !busy) card.remove();
+    if (!ids.has(card.id) && !isOwnWork(card)) card.remove();
   }
   for (const approval of open) renderCard(approval);
   updateCount();
@@ -152,11 +157,12 @@ function connectEvents() {
     live.textContent = "reconnecting…";
   };
   events.onmessage = (message) => {
+    liveEvents += 1;
     const { event, approval } = JSON.parse(message.data);
     if (event === "created") renderCard(approval);
     if (event === "resolved") {
       const card = document.getElementById(`approval-${approval.approval_id}`);
-      if (card && !card.classList.contains("done")) { card.remove(); updateCount(); }
+      if (card && !isOwnWork(card)) { card.remove(); updateCount(); }
     }
   };
 }
