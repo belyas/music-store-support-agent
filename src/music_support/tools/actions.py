@@ -52,7 +52,9 @@ async def issue_refund(
             )
         except UniqueViolation:  # the UNIQUE(invoice_id) constraint is the final guard
             return f"Invoice {invoice_id} has already been refunded."
-    return f"Refunded {refund} USD for invoice {invoice_id}. It will appear within 5-10 business days."
+    # Only a record is written here: paying it out is a person's job. Say exactly that,
+    # so the model can't promise the customer money is already on its way.
+    return f"Refund of {refund} USD for invoice {invoice_id} recorded. A billing rep will process it."
 
 
 @tool
@@ -72,7 +74,8 @@ async def send_email(subject: str, body: str, runtime: ToolRuntime[SupportContex
             (subject, body, customer_id),
         )
         row = await cursor.fetchone()
-    return f"Email sent to {row['to_address']}."
+    # The row is an outbox entry for a mail worker (not part of this app) to send.
+    return f"Email to {row['to_address']} queued for sending."
 
 
 ACTION_TOOLS = [issue_refund, send_email]

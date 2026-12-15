@@ -235,9 +235,10 @@ uv run python -m music_support.mcp_tickets
   `customer_id` the model sends.
 - **Hidden is not the same as safe.** Tools are hidden per role, and each sensitive tool
   also checks the role itself.
-- **Money moves only with a person.** Refunds and emails pause the graph until a rep
-  decides. A rep can change a refund's arguments but not turn it into another action.
-  Postgres enforces one refund per invoice.
+- **Refunds and emails need a person.** They pause the graph until a rep decides. A rep
+  can change a refund's arguments but not turn it into another action. Postgres enforces
+  one refund per invoice. An approved refund is recorded for billing to pay out and an
+  approved email goes into an outbox table; there is no payment or mail integration.
 - **A decision settles only its own request.** Approvals live in Postgres with the id of the
   exact pause they answer. If that pause is gone, the approval is marked stale instead of
   being applied to whatever the chat is waiting on now. A claim that is never finished

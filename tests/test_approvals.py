@@ -143,6 +143,9 @@ async def test_refund_waits_for_rep_and_edit_changes_the_amount(invoice, threads
 
         history = (await customer.get(f"/api/chat/{thread}/history")).json()
         assert history["status"] == "idle"
+        state = await app.state.agent.aget_state({"configurable": {"thread_id": pending["thread_key"]}})
+        [tool_result] = [m for m in state.values["messages"] if m.type == "tool"]
+        assert "recorded" in tool_result.text and "Refunded" not in tool_result.text  # no claim money moved
         assert history["messages"][-1]["text"] == "Your refund has been issued."
 
     [refund] = await fetch_all(
