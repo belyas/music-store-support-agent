@@ -257,6 +257,24 @@ uv run python -m music_support.mcp_tickets
   reaches the model.
 - **Model output is never HTML.** The pages render it with DOM nodes and `textContent`.
 
+## Known limits
+
+This is a teaching app. These are known and left as they are:
+
+- **Image checks are structural.** Uploads must be complete PNG, JPEG or WebP files of
+  3 MB or less, but they are not decoded. A crafted file can pass and then be rejected
+  by the model provider. Add a real decoder (for example Pillow) to change that.
+- **A slow reply can undo a sign-in.** Every response renews the session cookie. If a
+  guest signs in while an earlier request is still running, that request's late
+  response can put the guest cookie back. Signing in again fixes it.
+- **Lost chat locks are only logged.** A run renews its chat lock while it works. If
+  Redis loses the key anyway (a restart or eviction), the run carries on and a second
+  run on the same chat could overlap it.
+- **Staff feed cleanup on disconnect is best effort.** If a client drops at the exact
+  moment the server is closing its Redis subscription, that cleanup can be cut short.
+- **Tests share the local database.** They only delete rows they created, but two test
+  runs at the same time against one database can still trip over each other's refunds.
+
 ## Tests
 
 ```bash
