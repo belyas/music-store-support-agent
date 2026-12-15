@@ -70,6 +70,8 @@ APP_SCHEMA = [
     # The decision a rep made, kept until the action it allows has really run.
     "ALTER TABLE approval ADD COLUMN IF NOT EXISTS decisions jsonb",
     "ALTER TABLE approval ADD COLUMN IF NOT EXISTS claim_token text",
+    # The pause an approval answers, as one value: makes creating it idempotent.
+    "ALTER TABLE approval ADD COLUMN IF NOT EXISTS interrupt_key text UNIQUE",
     # One email per tool call: if a run is retried after a crash, the same call
     # can't queue the same email twice.
     "ALTER TABLE outbox_email ADD COLUMN IF NOT EXISTS tool_call_id text UNIQUE",

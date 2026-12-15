@@ -72,11 +72,15 @@ def _row(row: dict) -> Approval:
     return Approval(**row)
 
 
-async def create(approval: Approval) -> Approval:
-    [row] = await fetch_all(
+async def create(approval: Approval) -> tuple[Approval, bool]:
+    """Save an approval, once per pause: returns (approval, created). Calling it again
+    for the same interrupts returns the existing row, so it is safe to repeat."""
+    interrupt_key = ",".join(sorted(approval.interrupt_ids))
+    rows = await fetch_all(
         f"""
-        INSERT INTO approval (approval_id, thread_key, interrupts, context, triage)
-        VALUES (%s, %s, %s, %s, %s)
+        INSERT INTO approval (approval_id, thread_key, interrupts, context, triage, interrupt_key)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        ON CONFLICT (interrupt_key) DO NOTHING
         RETURNING {COLUMNS}
         """,
         (
@@ -85,9 +89,13 @@ async def create(approval: Approval) -> Approval:
             Jsonb(approval.interrupts),
             Jsonb(approval.context),
             Jsonb(approval.triage) if approval.triage is not None else None,
+            interrupt_key,
         ),
     )
-    return _row(row)
+    if rows:
+        return _row(rows[0]), True
+    [row] = await fetch_all(f"SELECT {COLUMNS} FROM approval WHERE interrupt_key = %s", (interrupt_key,))
+    return _row(row), False
 
 
 async def get(approval_id: str) -> Approval | None:

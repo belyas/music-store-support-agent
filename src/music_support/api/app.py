@@ -35,7 +35,14 @@ from music_support.api.deps import (
     thread_key,
 )
 from music_support.api.staff import router as staff_router
-from music_support.api.turns import ThreadStatus, config_for, is_paused, run_turn, thread_status
+from music_support.api.turns import (
+    ThreadStatus,
+    config_for,
+    ensure_approval,
+    is_paused,
+    run_turn,
+    thread_status,
+)
 from music_support.config import get_settings
 from music_support.db import pool
 from music_support.db.schema import ensure_app_schema
@@ -202,8 +209,13 @@ def create_app(
     @app.get("/api/chat/{thread_id}/history", response_model=History)
     async def history(thread_id: str, request: Request, session: SessionDep) -> History:
         key = thread_key(session, thread_id)
-        busy = await is_busy(request.app.state.redis, key)  # before the snapshot, see thread_status
+        redis = request.app.state.redis
+        busy = await is_busy(redis, key)  # before the snapshot, see thread_status
         state = await request.app.state.agent.aget_state(config_for(key))
+        if state.interrupts:
+            # ponytail: one INSERT ... ON CONFLICT DO NOTHING per poll while paused;
+            # move it to a startup sweep if that ever shows up in the database load.
+            await ensure_approval(redis, key, state.interrupts, session.context, state.values.get("triage"))
         # Show only what a person would see: skip tool calls and raw tool output.
         messages = []
         for m in state.values.get("messages", []):

@@ -61,11 +61,14 @@ async def threads(db_pool):
 async def test_store_claim_is_exclusive_and_leases_expire(threads):
     thread = uuid.uuid4().hex
     threads.append(thread)
-    approval = await approvals.create(
+    approval, created = await approvals.create(
         approvals.Approval(
-            thread_key=f"customer:1:{thread}", interrupts=[{"id": "i", "actions": [REFUND]}], context={}
+            thread_key=f"customer:1:{thread}",
+            interrupts=[{"id": f"i-{thread}", "actions": [REFUND]}],
+            context={},
         )
     )
+    assert created
     assert approval.approval_id in {a.approval_id for a in await approvals.list_pending()}
     first = await approvals.claim(approval.approval_id, [{"type": "approve"}])
     assert first is not None
@@ -319,3 +322,25 @@ async def test_thread_lock_is_renewed_while_the_run_goes_on(fake_redis, monkeypa
             async with thread_lock(fake_redis, "slow"):
                 pass
     assert not await module.is_busy(fake_redis, "slow")
+
+
+@needs_postgres
+async def test_a_pause_without_an_approval_is_rebuilt(invoice, threads, db_pool):
+    app = make_app(tool_call("issue_refund", {"invoice_id": invoice, "reason": "dup"}), use_database=True)
+    async with running(app) as customer, running(app) as rep:
+        await customer.post("/api/auth/login", json=CUSTOMER)
+        await rep.post("/api/auth/login", json=REP)
+        thread = (await customer.post("/api/chat", json={"message": "Refund please"})).json()["thread_id"]
+        threads.append(thread)
+        [original] = await pending_for(rep, thread)
+
+        # The server died after the pause was saved but before the approval was.
+        async with db_pool.connection() as conn:
+            await conn.execute("DELETE FROM approval WHERE approval_id = %s", (original["approval_id"],))
+        assert await pending_for(rep, thread) == []
+
+        # The customer's page polls history: that puts it back, exactly once.
+        for _ in range(2):
+            assert (await customer.get(f"/api/chat/{thread}/history")).json()["status"] == "pending_approval"
+        [rebuilt] = await pending_for(rep, thread)
+        assert rebuilt["actions"] == original["actions"] and rebuilt["context"]["user_id"] == 1

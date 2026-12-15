@@ -32,6 +32,29 @@ class TurnResult:
     pending_approval: bool
 
 
+async def ensure_approval(
+    redis: Redis, thread_key: str, interrupts: Any, context: SupportContext, triage: dict | None
+) -> None:
+    """Make sure the staff queue has an approval for these pending interrupts.
+
+    The checkpoint (the pause) and the approval row are two separate writes. If the
+    server dies between them, the chat would be paused with nothing in the queue.
+    Besides run_turn, the chat history calls this for any pause it sees, which
+    rebuilds a missing approval; for an existing one it changes nothing."""
+    approval, created = await approvals.create(
+        approvals.Approval(
+            thread_key=thread_key,
+            # Keep each interrupt's id: a decision must resume exactly the pause
+            # it was made for, never a later one on the same thread.
+            interrupts=[{"id": i.id, "actions": i.value["action_requests"]} for i in interrupts],
+            context=asdict(context),
+            triage=triage,
+        )
+    )
+    if created:
+        await notify.publish(redis, "created", approval.to_dict())
+
+
 def config_for(thread_key: str) -> dict:
     return {"configurable": {"thread_id": thread_key}}
 
@@ -47,17 +70,7 @@ async def run_turn(
     # is checkpointed mid-step; it only continues when someone resumes this
     # thread with a decision for each pending action.
     if interrupts := result.get("__interrupt__"):
-        approval = await approvals.create(
-            approvals.Approval(
-                thread_key=thread_key,
-                # Keep each interrupt's id: a decision must resume exactly the pause
-                # it was made for, never a later one on the same thread.
-                interrupts=[{"id": i.id, "actions": i.value["action_requests"]} for i in interrupts],
-                context=asdict(context),
-                triage=result.get("triage"),
-            )
-        )
-        await notify.publish(redis, "created", approval.to_dict())
+        await ensure_approval(redis, thread_key, interrupts, context, result.get("triage"))
         return TurnResult(reply=WAITING_FOR_APPROVAL, pending_approval=True, **common)
 
     return TurnResult(reply=result["messages"][-1].text, pending_approval=False, **common)
