@@ -15,7 +15,6 @@ from redis.asyncio import Redis
 from music_support.agent.context import SupportContext
 from music_support.db import approvals
 from music_support.redis_ops import approvals as notify
-from music_support.redis_ops.thread_lock import is_busy
 
 WAITING_FOR_APPROVAL = (
     "I've prepared that for you. A member of our support team needs to approve it; "
@@ -69,10 +68,11 @@ async def pending_interrupt_ids(agent: Any, thread_key: str) -> set[str]:
     return {i.id for i in state.interrupts}
 
 
-async def thread_status(agent: Any, redis: Redis, thread_key: str) -> ThreadStatus:
-    if await pending_interrupt_ids(agent, thread_key):
+def thread_status(state: Any, busy: bool) -> ThreadStatus:
+    """Status of one checkpoint snapshot. ``busy`` must be read *before* the snapshot:
+    a run releases the lock only after its reply is saved, so "not busy, then read"
+    guarantees the snapshot already holds that reply. Read in the other order, a run
+    could finish in between and the page would stop polling one message short."""
+    if state.interrupts:
         return "pending_approval"
-    # A run (a new message or a rep's resume) holds the lock until its reply is
-    # saved, so "processing" covers the gap where the pause is gone but the
-    # customer's answer isn't written yet.
-    return "processing" if await is_busy(redis, thread_key) else "idle"
+    return "processing" if busy else "idle"

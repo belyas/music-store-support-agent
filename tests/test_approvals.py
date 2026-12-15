@@ -224,3 +224,31 @@ async def test_busy_thread_rejects_a_second_message():
         assert busy.status_code == 409 and "previous message" in busy.json()["detail"]
         assert status == "processing"  # the page keeps polling while a run holds the thread
         assert (await client.get(f"/api/chat/{first['thread_id']}/history")).json()["status"] == "idle"
+
+
+async def test_history_never_says_idle_before_the_reply_is_saved():
+    # A run finishes (and frees the lock) while history is reading the checkpoint.
+    # The snapshot it read is from before the reply, so the status must not be idle.
+    app = make_app("hi")
+    async with running(app) as client:
+        thread = (await client.post("/api/chat", json={"message": "hello"})).json()["thread_id"]
+        agent = app.state.agent
+        real_get_state = agent.aget_state
+        from music_support.agent.context import SupportContext
+        from music_support.api.deps import Session, thread_key
+
+        key = thread_key(Session(token=client.cookies.get("session"), context=SupportContext()), thread)
+        lock = thread_lock(app.state.redis, key)
+        await lock.__aenter__()
+
+        async def finish_during_read(config):
+            snapshot = await real_get_state(config)
+            await lock.__aexit__(None, None, None)  # the run completes right now
+            return snapshot
+
+        agent.aget_state = finish_during_read
+        try:
+            status = (await client.get(f"/api/chat/{thread}/history")).json()["status"]
+        finally:
+            agent.aget_state = real_get_state
+        assert status == "processing"  # so the page polls once more and gets the reply

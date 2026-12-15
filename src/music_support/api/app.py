@@ -42,7 +42,7 @@ from music_support.db.schema import ensure_app_schema
 from music_support.mcp_tickets.client import open_ticket_tools
 from music_support.redis_ops import sessions
 from music_support.redis_ops.client import set_redis
-from music_support.redis_ops.thread_lock import ThreadBusy, thread_lock
+from music_support.redis_ops.thread_lock import ThreadBusy, is_busy, thread_lock
 
 logger = logging.getLogger(__name__)
 
@@ -202,6 +202,7 @@ def create_app(
     @app.get("/api/chat/{thread_id}/history", response_model=History)
     async def history(thread_id: str, request: Request, session: SessionDep) -> History:
         key = thread_key(session, thread_id)
+        busy = await is_busy(request.app.state.redis, key)  # before the snapshot, see thread_status
         state = await request.app.state.agent.aget_state(config_for(key))
         # Show only what a person would see: skip tool calls and raw tool output.
         messages = []
@@ -214,7 +215,7 @@ def create_app(
                 messages.append(HistoryMessage(role="assistant", text=m.text))
         return History(
             messages=messages,
-            status=await thread_status(request.app.state.agent, request.app.state.redis, key),
+            status=thread_status(state, busy),
         )
 
     app.include_router(staff_router)
