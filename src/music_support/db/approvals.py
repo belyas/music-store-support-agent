@@ -21,7 +21,8 @@ from music_support.db.pool import fetch_all
 LEASE = "10 minutes"
 
 COLUMNS = (
-    "approval_id, thread_key, interrupts, context, triage, status, decisions, created_at::text AS created_at"
+    "approval_id, thread_key, interrupts, context, triage, status, decisions, claim_token, "
+    "created_at::text AS created_at"
 )
 
 
@@ -37,6 +38,9 @@ class Approval:
     # before the action finished, the approval is open again with this decision
     # kept, and the next submit only finishes the run (see api/staff.py).
     decisions: list[dict] | None = None
+    # New for every claim. finish() and release() only act while the claim is still
+    # this one, so a rep whose lease ran out can't touch the claim that replaced it.
+    claim_token: str | None = None
     created_at: str | None = None
 
     @property
@@ -108,6 +112,7 @@ async def claim(approval_id: str, decisions: list[dict]) -> Approval | None:
     rows = await fetch_all(
         f"""
         UPDATE approval SET status = 'processing', claimed_at = now(),
+                            claim_token = gen_random_uuid()::text,
                             decisions = COALESCE(decisions, %s)
         WHERE approval_id = %s AND {OPEN}
         RETURNING {COLUMNS}
@@ -117,19 +122,20 @@ async def claim(approval_id: str, decisions: list[dict]) -> Approval | None:
     return _row(rows[0]) if rows else None
 
 
-async def finish(approval_id: str, status: str = "resolved") -> None:
+async def finish(claim: Approval, status: str = "resolved") -> None:
     await fetch_all(
-        "UPDATE approval SET status = %s, resolved_at = now() WHERE approval_id = %s RETURNING 1",
-        (status, approval_id),
+        "UPDATE approval SET status = %s, resolved_at = now() "
+        "WHERE approval_id = %s AND claim_token = %s RETURNING 1",
+        (status, claim.approval_id, claim.claim_token),
     )
 
 
-async def release(approval_id: str, keep_decision: bool = False) -> None:
+async def release(claim: Approval, keep_decision: bool = False) -> None:
     """Hand a claimed approval back. Without ``keep_decision`` the decision is
     dropped too (it never reached the agent, e.g. the chat was busy)."""
     await fetch_all(
         "UPDATE approval SET status = 'pending', claimed_at = NULL, "
         "decisions = CASE WHEN %s THEN decisions END "
-        "WHERE approval_id = %s AND status = 'processing' RETURNING 1",
-        (keep_decision, approval_id),
+        "WHERE approval_id = %s AND status = 'processing' AND claim_token = %s RETURNING 1",
+        (keep_decision, claim.approval_id, claim.claim_token),
     )

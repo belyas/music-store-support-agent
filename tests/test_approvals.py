@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 
 import pytest
@@ -66,7 +67,8 @@ async def test_store_claim_is_exclusive_and_leases_expire(threads):
         )
     )
     assert approval.approval_id in {a.approval_id for a in await approvals.list_pending()}
-    assert await approvals.claim(approval.approval_id, [{"type": "approve"}]) is not None
+    first = await approvals.claim(approval.approval_id, [{"type": "approve"}])
+    assert first is not None
     assert await approvals.claim(approval.approval_id, [{"type": "approve"}]) is None  # a second rep loses
     assert approval.approval_id not in {a.approval_id for a in await approvals.list_pending()}
 
@@ -75,8 +77,14 @@ async def test_store_claim_is_exclusive_and_leases_expire(threads):
         "UPDATE approval SET claimed_at = now() - interval '1 hour' WHERE approval_id = %s RETURNING 1",
         (approval.approval_id,),
     )
-    assert await approvals.claim(approval.approval_id, [{"type": "approve"}]) is not None
-    await approvals.release(approval.approval_id)
+    second = await approvals.claim(approval.approval_id, [{"type": "approve"}])
+    assert second is not None and second.claim_token != first.claim_token
+
+    # The first rep's server wakes up late: its finish/release must not touch the new claim.
+    await approvals.finish(first)
+    await approvals.release(first)
+    assert (await approvals.get(approval.approval_id)).status == "processing"
+    await approvals.release(second)
     assert (await approvals.get(approval.approval_id)).status == "pending"
 
 
@@ -298,3 +306,16 @@ async def test_decision_whose_action_never_ran_is_finished_not_lost(invoice, thr
         assert done.json()["reply"] == "Your confirmation is queued."
         assert (await customer.get(f"/api/chat/{thread}/history")).json()["status"] == "idle"
     assert len(await fetch_all("SELECT 1 FROM outbox_email WHERE subject = %s", (SUBJECT,))) == 1
+
+
+async def test_thread_lock_is_renewed_while_the_run_goes_on(fake_redis, monkeypatch):
+    from music_support.redis_ops import thread_lock as module
+
+    monkeypatch.setattr(module, "LOCK_SECONDS", 0.3)
+    async with thread_lock(fake_redis, "slow"):
+        await asyncio.sleep(1)  # more than three leases
+        assert await module.is_busy(fake_redis, "slow")
+        with pytest.raises(ThreadBusy):
+            async with thread_lock(fake_redis, "slow"):
+                pass
+    assert not await module.is_busy(fake_redis, "slow")

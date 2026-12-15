@@ -7,16 +7,19 @@ rep's decision). Both the chat and the staff resume take this lock first.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
 from redis.asyncio import Redis
 from redis.exceptions import LockError
 
-# ponytail: a fixed lease, not renewed while the run is going. A turn longer than
-# this loses the lock; extend it with lock.extend() in a background task if model
-# runs ever get that slow.
-LOCK_SECONDS = 300
+logger = logging.getLogger(__name__)
+
+# The lock's lease. It is renewed every third of it while the run goes on, so it
+# only runs out if the process holding it dies (and then it frees the thread).
+LOCK_SECONDS = 60
 
 
 class ThreadBusy(Exception):
@@ -34,12 +37,29 @@ async def thread_lock(redis: Redis, thread_key: str) -> AsyncIterator[None]:
     lock = redis.lock(_name(thread_key), timeout=LOCK_SECONDS, blocking=False)
     if not await lock.acquire():
         raise ThreadBusy
+    renewer = asyncio.create_task(_keep_alive(lock))
     try:
         yield
     finally:
-        # If the lease ran out mid-run there is nothing of ours left to free.
+        renewer.cancel()
+        with suppress(asyncio.CancelledError):
+            await renewer
+        # If the lease was lost (see _keep_alive) there is nothing of ours to free.
         with suppress(LockError):
             await lock.release()
+
+
+async def _keep_alive(lock) -> None:
+    while True:
+        await asyncio.sleep(LOCK_SECONDS / 3)
+        try:
+            # Resets the lease to LOCK_SECONDS, only if the lock is still ours.
+            await lock.reacquire()
+        except LockError:
+            # ponytail: only logged. The lock only goes if Redis lost the key (a
+            # restart or eviction); the run carries on and could overlap another.
+            logger.warning("Lost the thread lock %s while a run was still going", lock.name)
+            return
 
 
 async def is_busy(redis: Redis, thread_key: str) -> bool:

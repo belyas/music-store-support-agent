@@ -99,37 +99,37 @@ async def decide(approval_id: str, body: DecisionRequest, request: Request, rep:
             else:
                 # The pause this approval was made for is gone (already decided). Never
                 # apply the decision to whatever the thread is waiting on now.
-                await approvals.finish(approval_id, "stale")
+                await approvals.finish(claimed, "stale")
                 await notify.publish(redis, "resolved", approval.to_dict())
                 raise HTTPException(status_code=409, detail="This request is out of date.")
             # Resume as the customer, so the refund tool acts on their account, not the rep's.
             turn = await run_turn(agent, redis, agent_input, key, approval.support_context)
     except ThreadBusy:
-        await approvals.release(approval_id)
+        await approvals.release(claimed)
         raise HTTPException(status_code=409, detail="That chat is busy, try again in a moment.") from None
     except HTTPException:
         raise
     except BaseException:
         # Also on cancellation (client gone, server shutting down).
-        await asyncio.shield(_recover(agent, approval))
+        await asyncio.shield(_recover(agent, claimed))
         raise
-    await approvals.finish(approval_id)
+    await approvals.finish(claimed)
     await notify.publish(redis, "resolved", approval.to_dict())
     return DecisionResult(reply=turn.reply, pending_approval=turn.pending_approval)
 
 
-async def _recover(agent: Any, approval: approvals.Approval) -> None:
+async def _recover(agent: Any, claim: approvals.Approval) -> None:
     """Settle an approval whose run failed part-way. A missing pause doesn't mean
     the action ran: LangGraph consumes the interrupt *before* the tool executes."""
-    state = await agent.aget_state(config_for(approval.thread_key))
-    if approval.interrupt_ids <= {i.id for i in state.interrupts}:
-        await approvals.release(approval.approval_id)  # the decision never got in
+    state = await agent.aget_state(config_for(claim.thread_key))
+    if claim.interrupt_ids <= {i.id for i in state.interrupts}:
+        await approvals.release(claim)  # the decision never got in
     elif state.next:
         # The decision got in but the run didn't finish: reopen it with the decision
         # kept, so the next submit finishes the run instead of deciding again.
-        await approvals.release(approval.approval_id, keep_decision=True)
+        await approvals.release(claim, keep_decision=True)
     else:
-        await approvals.finish(approval.approval_id)
+        await approvals.finish(claim)
 
 
 @router.get("/events")
