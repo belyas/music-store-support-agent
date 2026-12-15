@@ -30,14 +30,15 @@ Drop small talk. Use short bullet points.
 </messages>"""
 
 
-def summarization(
-    model: BaseChatModel, max_tokens: int = 6000, keep_messages: int = 12
-) -> SummarizationMiddleware:
-    """Once the thread passes ``max_tokens``, replace all but the last ``keep_messages``
-    with one summary message. This rewrites the saved state, so later turns stay small too.
-    It never splits a tool call from its result when choosing where to cut."""
+def summarization(model: BaseChatModel, max_tokens: int = 6000) -> SummarizationMiddleware:
+    """Once the thread passes ``max_tokens``, fold the older messages into one summary
+    and keep the newest third of the budget verbatim. This rewrites the saved state,
+    so later turns stay small too. It never splits a tool call from its result.
+
+    The kept part is measured in tokens, not messages: a few huge messages (pasted
+    logs, long web results) must trigger a summary just like many short ones."""
     return SummarizationMiddleware(
-        model, trigger=("tokens", max_tokens), keep=("messages", keep_messages), summary_prompt=SUMMARY_PROMPT
+        model, trigger=("tokens", max_tokens), keep=("tokens", max_tokens // 3), summary_prompt=SUMMARY_PROMPT
     )
 
 

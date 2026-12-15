@@ -1,4 +1,5 @@
 from langchain.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages.utils import count_tokens_approximately
 from langgraph.checkpoint.memory import InMemorySaver
 
 from music_support.agent.builder import build_support_agent
@@ -32,7 +33,9 @@ async def test_long_threads_are_summarized_in_saved_state():
 
     messages = result["messages"]
     assert is_summary(messages[0]) and "6 things" in messages[0].text
-    assert len(messages) == 1 + 12 + 1  # summary, the 12 kept messages, the new answer
+    # What is kept verbatim fits the kept budget (a third of the 500-token trigger).
+    kept = messages[1:-1]
+    assert kept and count_tokens_approximately(kept) <= 500 // 3
     assert not any(m.text.startswith("question 0") for m in messages)  # oldest turn was folded in
     assert messages[-1].text == "Sure, what else?"
     assert latest_user_text(result) == "one more thing"  # the summary is never mistaken for the user
@@ -59,3 +62,17 @@ async def test_old_tool_output_is_trimmed_before_the_model_sees_it():
     assert [m.text == bulky for m in sent] == [False, True, True, True]  # oldest one cleared, 3 kept
     # Saved state still has the full output; only the model request was trimmed.
     assert all(m.text == bulky for m in result["messages"] if isinstance(m, ToolMessage))
+
+
+async def test_a_few_huge_messages_are_summarized_too():
+    # Only 4 messages, but far over the budget: counting messages would never summarize this.
+    huge = "lorem " * 2000
+    model = scripted("- Two long log pastes about a download error.", "Got it.")
+    agent = build_support_agent(
+        model, checkpointer=InMemorySaver(), classifier=fake_classifier(), summary_after_tokens=500
+    )
+    history = [HumanMessage(huge), AIMessage(huge), HumanMessage(huge), AIMessage(huge)]
+    await agent.aupdate_state(CONFIG, {"messages": history})
+    result = await agent.ainvoke({"messages": [HumanMessage("next")]}, CONFIG)
+    assert is_summary(result["messages"][0])
+    assert not any(m.text == huge for m in result["messages"])
