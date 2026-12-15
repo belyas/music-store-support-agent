@@ -142,11 +142,13 @@ async def events(request: Request, rep: RepDep) -> StreamingResponse:
             await pubsub.subscribe(notify.CHANNEL)
             yield "retry: 3000\n\n"  # tells the browser how soon to reconnect if dropped
             while not await request.is_disconnected():
+                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=KEEPALIVE_SECONDS)
+                # Checked after the wait, right before anything is sent: the session can
+                # end while we wait, and an approval holds another customer's details.
                 if not await still_a_rep():
                     # A named event, so the page stops reconnecting instead of retrying.
                     yield "event: signed-out\ndata: {}\n\n"
                     return
-                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=KEEPALIVE_SECONDS)
                 if message is None:
                     # A comment line every 15 s keeps proxies from closing an idle stream.
                     yield ": keepalive\n\n"
