@@ -52,6 +52,11 @@ from music_support.redis_ops.client import set_redis
 from music_support.redis_ops.thread_lock import ThreadBusy, is_busy, thread_lock
 
 logger = logging.getLogger(__name__)
+# Uvicorn only sets up its own loggers. Show this app's info lines, and the Groq
+# client's "Retrying request ... in N seconds" lines when it hits a rate limit.
+logging.basicConfig(format="%(levelname)s:     %(name)s: %(message)s")
+for name in ("music_support", "groq"):
+    logging.getLogger(name).setLevel(logging.INFO)
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 LOGIN_ATTEMPTS_PER_MINUTE = 10
