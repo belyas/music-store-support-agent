@@ -42,6 +42,7 @@ async def test_best_sellers_by_genre(db_pool):
     rows = await best_sellers.ainvoke({"genre": "Jazz", "limit": 5})
     assert len(rows) == 5 and {r["genre"] for r in rows} == {"Jazz"}
     assert rows == sorted(rows, key=lambda r: -r["copies_sold"])
+    assert {"album", "price", "duration"} <= rows[0].keys()
 
 
 @needs_postgres

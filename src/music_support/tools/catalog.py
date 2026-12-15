@@ -81,23 +81,25 @@ async def get_album(title: str) -> dict:
 @tool
 @cached("catalog", CATALOG_TTL)
 async def best_sellers(genre: str | None = None, limit: int = 10) -> list[dict]:
-    """List the best-selling tracks, optionally within one genre (e.g. 'Jazz', 'Rock')."""
-    return await fetch_all(
+    """List the best-selling tracks with album, price and duration, optionally within one genre (e.g. 'Jazz', 'Rock')."""
+    # Return every field an answer needs, so the model never follows up with a search per title.
+    rows = await fetch_all(
         """
-        SELECT t.name AS track, ar.name AS artist, g.name AS genre,
-               sum(il.quantity)::int AS copies_sold
+        SELECT t.track_id, t.name AS track, al.title AS album, ar.name AS artist, g.name AS genre,
+               t.unit_price::float AS price, t.milliseconds, sum(il.quantity)::int AS copies_sold
         FROM invoice_line il
         JOIN track t USING (track_id)
         JOIN album al USING (album_id)
         JOIN artist ar USING (artist_id)
         JOIN genre g USING (genre_id)
         WHERE %(genre)s::text IS NULL OR g.name ILIKE %(genre)s
-        GROUP BY t.track_id, t.name, ar.name, g.name
+        GROUP BY t.track_id, al.title, ar.name, g.name
         ORDER BY copies_sold DESC, t.name
         LIMIT %(limit)s
         """,
         {"genre": genre, "limit": min(max(limit, 1), MAX_RESULTS)},
     )
+    return _with_duration(rows)
 
 
 @tool
