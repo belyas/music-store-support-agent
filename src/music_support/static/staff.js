@@ -33,7 +33,8 @@ function renderAction(action, index) {
   const node = actionTemplate.content.firstElementChild.cloneNode(true);
   node.querySelector(".action-name").textContent = action.name.replace("_", " ");
   const args = node.querySelector(".args");
-  args.value = JSON.stringify(action.args, null, 2);
+  const original = JSON.stringify(action.args, null, 2);
+  args.value = original;
   const reasonLabel = node.querySelector(".reason-label");
   // All three radios of one action share one name, so choosing one unchecks the
   // others. The random part keeps groups of different cards apart.
@@ -42,6 +43,9 @@ function renderAction(action, index) {
     radio.name = group;
     radio.addEventListener("change", () => {
       args.readOnly = radio.value !== "edit";
+      // Approve and Reject act on the original arguments, so show exactly those:
+      // edits typed under "Edit" must not stay on screen once Edit is unselected.
+      if (radio.value !== "edit") args.value = original;
       reasonLabel.hidden = radio.value !== "reject";
     });
   }
