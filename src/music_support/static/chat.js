@@ -114,10 +114,15 @@ form.addEventListener("submit", async (event) => {
   clearAttachment();
   send.disabled = true;
   const typing = addMessage("Riff is typing…", "bot pending");
+  if (!threadId) {
+    // Made here, before sending: if the server dies mid-reply the page still knows
+    // the thread, and loading its history recovers a pending approval. (Not
+    // crypto.randomUUID: that needs HTTPS, and a demo may run on plain http.)
+    threadId = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    localStorage.setItem("threadId", threadId);
+  }
   try {
     const data = await api("/api/chat", { message: text, thread_id: threadId, image });
-    threadId = data.thread_id;
-    localStorage.setItem("threadId", threadId);
     typing.remove();
     addMessage(data.reply, "bot");
     if (data.pending_approval) waitForApproval();
