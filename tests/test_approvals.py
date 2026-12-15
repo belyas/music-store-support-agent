@@ -339,3 +339,19 @@ async def test_a_pause_without_an_approval_is_rebuilt(invoice, threads, db_pool)
             assert (await customer.get(f"/api/chat/{thread}/history")).json()["status"] == "pending_approval"
         [rebuilt] = await pending_for(rep, thread)
         assert rebuilt["actions"] == original["actions"] and rebuilt["context"]["user_id"] == 1
+
+
+async def test_renewal_errors_never_skip_the_release(fake_redis, monkeypatch):
+    from redis.asyncio.lock import Lock
+    from redis.exceptions import ConnectionError
+
+    from music_support.redis_ops import thread_lock as module
+
+    async def flaky(self):
+        raise ConnectionError("network blip")
+
+    monkeypatch.setattr(module, "LOCK_SECONDS", 0.3)
+    monkeypatch.setattr(Lock, "reacquire", flaky)
+    async with thread_lock(fake_redis, "flaky"):
+        await asyncio.sleep(0.35)  # at least one renewal fails
+    assert not await module.is_busy(fake_redis, "flaky")

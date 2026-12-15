@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
 from redis.asyncio import Redis
-from redis.exceptions import LockError
+from redis.exceptions import LockError, RedisError
 
 logger = logging.getLogger(__name__)
 
@@ -42,10 +42,11 @@ async def thread_lock(redis: Redis, thread_key: str) -> AsyncIterator[None]:
         yield
     finally:
         renewer.cancel()
-        with suppress(asyncio.CancelledError):
-            await renewer
-        # If the lease was lost (see _keep_alive) there is nothing of ours to free.
-        with suppress(LockError):
+        # gather(return_exceptions=True) waits for the renewer without re-raising
+        # whatever stopped it, so the release below always runs.
+        await asyncio.gather(renewer, return_exceptions=True)
+        # If the lease was lost there is nothing of ours to free.
+        with suppress(RedisError):
             await lock.release()
 
 
@@ -60,6 +61,9 @@ async def _keep_alive(lock) -> None:
             # restart or eviction); the run carries on and could overlap another.
             logger.warning("Lost the thread lock %s while a run was still going", lock.name)
             return
+        except RedisError:
+            # A network blip: keep the run going and try again on the next round.
+            logger.warning("Could not renew the thread lock %s", lock.name, exc_info=True)
 
 
 async def is_busy(redis: Redis, thread_key: str) -> bool:
