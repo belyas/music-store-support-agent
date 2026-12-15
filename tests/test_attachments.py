@@ -1,4 +1,5 @@
 import base64
+import zlib
 
 import pytest
 from langchain.messages import AIMessage, HumanMessage
@@ -11,7 +12,23 @@ from music_support.api.attachments import MAX_IMAGE_BYTES, ImageAttachment, has_
 from tests.fakes import scripted
 from tests.helpers import fake_classifier, make_app, running
 
-PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32).decode()
+
+def png(width: int = 1, height: int = 1) -> bytes:
+    """A real, decodable PNG (one gray row per line), built with the standard library."""
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return len(body).to_bytes(4) + kind + body + zlib.crc32(kind + body).to_bytes(4)
+
+    header = width.to_bytes(4) + height.to_bytes(4) + bytes([8, 0, 0, 0, 0])  # 8-bit grayscale
+    pixels = zlib.compress(b"".join(b"\x00" + b"\x80" * width for _ in range(height)))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
+
+
+def b64(raw: bytes) -> str:
+    return base64.b64encode(raw).decode()
+
+
+PNG = b64(png())
 IMAGE = {"mime_type": "image/png", "data": PNG}
 
 
@@ -27,6 +44,18 @@ def image_blocks(message) -> list[dict]:
         {"mime_type": "image/gif", "data": PNG},  # type not accepted
         {"mime_type": "application/pdf", "data": base64.b64encode(b"%PDF-1.7").decode()},
         {"mime_type": "image/png", "data": "A" * (MAX_IMAGE_BYTES * 2)},  # too large
+        {"mime_type": "image/png", "data": b64(png()[:-12])},  # truncated: no IEND
+        {
+            "mime_type": "image/png",
+            "data": b64(png() + b"\0" * (MAX_IMAGE_BYTES + 3 - len(png()))),
+        },  # 3 bytes over
+        {"mime_type": "image/png", "data": b64(png(width=9000))},  # too many pixels
+        {"mime_type": "image/png", "data": b64(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)},  # signature only
+        {"mime_type": "image/jpeg", "data": b64(b"\xff\xd8\xff\xe0" + b"\x00" * 64)},  # no end marker
+        {
+            "mime_type": "image/webp",
+            "data": b64(b"RIFF" + (999).to_bytes(4, "little") + b"WEBPVP8 "),
+        },  # bad size
     ],
 )
 def test_bad_attachments_are_rejected(bad):
@@ -73,3 +102,11 @@ async def test_invalid_image_is_a_422():
             "/api/chat", json={"message": "hi", "image": {"mime_type": "image/png", "data": "x"}}
         )
     assert response.status_code == 422
+
+
+def test_real_images_pass():
+    ImageAttachment(**IMAGE)
+    ImageAttachment(mime_type="image/png", data=b64(png(640, 480)))
+    body = b"WEBPVP8 " + b"\x00" * 10
+    ImageAttachment(mime_type="image/webp", data=b64(b"RIFF" + len(body).to_bytes(4, "little") + body))
+    ImageAttachment(mime_type="image/jpeg", data=b64(b"\xff\xd8\xff\xe0" + b"\x00" * 16 + b"\xff\xd9"))
