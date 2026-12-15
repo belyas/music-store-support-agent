@@ -35,7 +35,7 @@ from music_support.api.deps import (
     thread_key,
 )
 from music_support.api.staff import router as staff_router
-from music_support.api.turns import ThreadStatus, config_for, pending_interrupt_ids, run_turn, thread_status
+from music_support.api.turns import ThreadStatus, config_for, is_paused, run_turn, thread_status
 from music_support.config import get_settings
 from music_support.db import pool
 from music_support.db.schema import ensure_app_schema
@@ -181,7 +181,7 @@ def create_app(
             async with thread_lock(redis, key):
                 # A thread paused for approval must not take new input: a new message
                 # would start a fresh run and leave the paused tool call unanswered.
-                if await pending_interrupt_ids(agent, key):
+                if await is_paused(agent, key):
                     raise HTTPException(
                         status_code=409, detail="Please wait: a support rep is reviewing your request."
                     )

@@ -20,7 +20,9 @@ from music_support.db.pool import fetch_all
 # never finished, and after the lease the approval shows up again for any rep.
 LEASE = "10 minutes"
 
-COLUMNS = "approval_id, thread_key, interrupts, context, triage, status, created_at::text AS created_at"
+COLUMNS = (
+    "approval_id, thread_key, interrupts, context, triage, status, decisions, created_at::text AS created_at"
+)
 
 
 @dataclass
@@ -31,6 +33,10 @@ class Approval:
     triage: dict | None = None
     approval_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     status: str = "pending"
+    # Set once a rep's decision was handed to the agent. If the run then stopped
+    # before the action finished, the approval is open again with this decision
+    # kept, and the next submit only finishes the run (see api/staff.py).
+    decisions: list[dict] | None = None
     created_at: str | None = None
 
     @property
@@ -53,6 +59,7 @@ class Approval:
             "context": self.context,
             "actions": self.actions,
             "triage": self.triage,
+            "decisions": self.decisions,
             "created_at": self.created_at,
         }
 
@@ -93,16 +100,19 @@ async def list_pending() -> list[Approval]:
     return [_row(r) for r in rows]
 
 
-async def claim(approval_id: str) -> Approval | None:
+async def claim(approval_id: str, decisions: list[dict]) -> Approval | None:
     """Take an approval for one rep. The UPDATE ... WHERE is atomic, so when two
-    reps decide at the same moment exactly one gets the row back."""
+    reps decide at the same moment exactly one gets the row back. A decision that
+    was already handed to the agent is kept (COALESCE): it can't be changed after
+    the fact, only finished."""
     rows = await fetch_all(
         f"""
-        UPDATE approval SET status = 'processing', claimed_at = now()
+        UPDATE approval SET status = 'processing', claimed_at = now(),
+                            decisions = COALESCE(decisions, %s)
         WHERE approval_id = %s AND {OPEN}
         RETURNING {COLUMNS}
         """,
-        (approval_id,),
+        (Jsonb(decisions), approval_id),
     )
     return _row(rows[0]) if rows else None
 
@@ -114,10 +124,12 @@ async def finish(approval_id: str, status: str = "resolved") -> None:
     )
 
 
-async def release(approval_id: str) -> None:
-    """Hand a claimed approval back, e.g. when the chat was busy."""
+async def release(approval_id: str, keep_decision: bool = False) -> None:
+    """Hand a claimed approval back. Without ``keep_decision`` the decision is
+    dropped too (it never reached the agent, e.g. the chat was busy)."""
     await fetch_all(
-        "UPDATE approval SET status = 'pending', claimed_at = NULL "
+        "UPDATE approval SET status = 'pending', claimed_at = NULL, "
+        "decisions = CASE WHEN %s THEN decisions END "
         "WHERE approval_id = %s AND status = 'processing' RETURNING 1",
-        (approval_id,),
+        (keep_decision, approval_id),
     )

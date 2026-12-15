@@ -66,6 +66,12 @@ APP_SCHEMA = [
         created_at  timestamptz NOT NULL DEFAULT now()
     )
     """,
+    # Added after the first release; IF NOT EXISTS upgrades existing databases.
+    # The decision a rep made, kept until the action it allows has really run.
+    "ALTER TABLE approval ADD COLUMN IF NOT EXISTS decisions jsonb",
+    # One email per tool call: if a run is retried after a crash, the same call
+    # can't queue the same email twice.
+    "ALTER TABLE outbox_email ADD COLUMN IF NOT EXISTS tool_call_id text UNIQUE",
 ]
 
 

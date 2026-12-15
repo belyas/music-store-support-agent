@@ -65,6 +65,15 @@ function renderCard(approval) {
 
   const list = card.querySelector(".actions-list");
   approval.actions.forEach((action, i) => list.append(renderAction(action, i)));
+  if (approval.decisions) {
+    // A rep already decided and the run stopped before the action finished. The
+    // decision can't change now; submitting only finishes it.
+    const kinds = approval.decisions.map((d) => d.type).join(", ");
+    card.querySelector(".summary").textContent =
+      `Already decided (${kinds}), but it didn't finish. Submit to finish it.`;
+    for (const choices of list.querySelectorAll(".choices")) choices.hidden = true;
+    card.querySelector("button[type=submit]").textContent = "Finish";
+  }
 
   const form = card.querySelector(".decision");
   const error = card.querySelector(".form-error");

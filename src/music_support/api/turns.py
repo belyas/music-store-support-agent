@@ -63,9 +63,11 @@ async def run_turn(
     return TurnResult(reply=result["messages"][-1].text, pending_approval=False, **common)
 
 
-async def pending_interrupt_ids(agent: Any, thread_key: str) -> set[str]:
-    state = await agent.aget_state(config_for(thread_key))
-    return {i.id for i in state.interrupts}
+async def is_paused(agent: Any, thread_key: str) -> bool:
+    """True while the graph has steps left: waiting for a rep, or a run that
+    stopped part-way (e.g. a crash after a rep approved, before the tool ran).
+    Only meaningful under the thread lock, when no run is in progress."""
+    return bool((await agent.aget_state(config_for(thread_key))).next)
 
 
 def thread_status(state: Any, busy: bool) -> ThreadStatus:
@@ -75,4 +77,8 @@ def thread_status(state: Any, busy: bool) -> ThreadStatus:
     could finish in between and the page would stop polling one message short."""
     if state.interrupts:
         return "pending_approval"
-    return "processing" if busy else "idle"
+    if busy:
+        return "processing"
+    # Steps left but nobody running them: a rep's decision was accepted but the run
+    # stopped before it finished. It is back in the staff queue to be finished.
+    return "pending_approval" if state.next else "idle"
