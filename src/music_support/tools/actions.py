@@ -65,16 +65,13 @@ async def send_email(subject: str, body: str, runtime: ToolRuntime[SupportContex
     async with get_pool().connection() as conn:
         # The address always comes from the customer record, never from the model,
         # so an email can't be redirected to someone else.
-        # ON CONFLICT: a run retried after a crash repeats the same tool call; the
-        # email it already queued is kept and not queued twice.
         cursor = await conn.execute(
             """
-            INSERT INTO outbox_email (customer_id, to_address, subject, body, tool_call_id)
-            SELECT customer_id, email, %s, %s, %s FROM customer WHERE customer_id = %s
-            ON CONFLICT (tool_call_id) DO UPDATE SET tool_call_id = EXCLUDED.tool_call_id
+            INSERT INTO outbox_email (customer_id, to_address, subject, body)
+            SELECT customer_id, email, %s, %s FROM customer WHERE customer_id = %s
             RETURNING to_address
             """,
-            (subject, body, runtime.tool_call_id, customer_id),
+            (subject, body, customer_id),
         )
         row = await cursor.fetchone()
     # The row is an outbox entry for a mail worker (not part of this app) to send.

@@ -140,3 +140,14 @@ async def test_failed_startup_still_closes_redis():
         async with app.router.lifespan_context(app):
             pass
     assert closed == [True]
+
+
+async def test_a_failed_model_call_does_not_lock_the_chat():
+    app = make_app("first answer", RuntimeError("provider down"), "third answer")
+    async with running(app) as client:
+        thread = (await client.post("/api/chat", json={"message": "one"})).json()["thread_id"]
+        with pytest.raises(RuntimeError, match="provider down"):
+            await client.post("/api/chat", json={"message": "two", "thread_id": thread})
+        assert (await client.get(f"/api/chat/{thread}/history")).json()["status"] == "idle"
+        third = await client.post("/api/chat", json={"message": "three", "thread_id": thread})
+    assert third.json()["reply"] == "third answer"

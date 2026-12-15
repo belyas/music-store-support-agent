@@ -23,10 +23,25 @@ class ScriptedModel(GenericFakeChatModel):
         return super()._generate(messages, *args, **kwargs)
 
 
-def scripted(*replies: AIMessage | str) -> ScriptedModel:
-    return ScriptedModel(
-        messages=iter([AIMessage(r) if isinstance(r, str) else r for r in replies]), calls=[]
-    )
+class _Replies:
+    """Scripted replies in order. An Exception in the script is raised in its place,
+    like a failed provider call, and the replies after it still play."""
+
+    def __init__(self, replies):
+        self._replies = iter(replies)
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        reply = next(self._replies)
+        if isinstance(reply, Exception):
+            raise reply
+        return AIMessage(reply) if isinstance(reply, str) else reply
+
+
+def scripted(*replies: AIMessage | str | Exception) -> ScriptedModel:
+    return ScriptedModel(messages=_Replies(replies), calls=[])
 
 
 def tool_call(name: str, args: dict | None = None, call_id: str = "call_1") -> AIMessage:

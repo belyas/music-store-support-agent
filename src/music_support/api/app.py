@@ -37,9 +37,9 @@ from music_support.api.deps import (
 from music_support.api.staff import router as staff_router
 from music_support.api.turns import (
     ThreadStatus,
+    close_unanswered_actions,
     config_for,
     ensure_approval,
-    is_paused,
     run_turn,
     thread_status,
 )
@@ -186,16 +186,17 @@ def create_app(
             # The lock is held from the check below until the reply is saved, so no
             # other message or rep decision can run on this thread in between.
             async with thread_lock(redis, key):
+                state = await agent.aget_state(config_for(key))
                 # A thread paused for approval must not take new input: a new message
                 # would start a fresh run and leave the paused tool call unanswered.
-                if await is_paused(agent, key):
+                if state.interrupts:
                     raise HTTPException(
                         status_code=409, detail="Please wait: a support rep is reviewing your request."
                     )
-                # Only the new message is sent: the checkpointer reloads the earlier turns.
-                turn = await run_turn(
-                    agent, redis, {"messages": [user_message(body.message, body.image)]}, key, session.context
-                )
+                # Only new messages are sent: the checkpointer reloads the earlier turns.
+                closed = close_unanswered_actions(state.values.get("messages", []))
+                new = [*closed, user_message(body.message, body.image)]
+                turn = await run_turn(agent, redis, {"messages": new}, key, session.context)
         except ThreadBusy:
             raise HTTPException(status_code=409, detail="Still working on your previous message.") from None
         return ChatResponse(

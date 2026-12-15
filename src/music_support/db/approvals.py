@@ -21,7 +21,7 @@ from music_support.db.pool import fetch_all
 LEASE = "10 minutes"
 
 COLUMNS = (
-    "approval_id, thread_key, interrupts, context, triage, status, decisions, claim_token, "
+    "approval_id, thread_key, interrupts, context, triage, status, claim_token, "
     "created_at::text AS created_at"
 )
 
@@ -34,10 +34,6 @@ class Approval:
     triage: dict | None = None
     approval_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     status: str = "pending"
-    # Set once a rep's decision was handed to the agent. If the run then stopped
-    # before the action finished, the approval is open again with this decision
-    # kept, and the next submit only finishes the run (see api/staff.py).
-    decisions: list[dict] | None = None
     # New for every claim. finish() and release() only act while the claim is still
     # this one, so a rep whose lease ran out can't touch the claim that replaced it.
     claim_token: str | None = None
@@ -63,7 +59,6 @@ class Approval:
             "context": self.context,
             "actions": self.actions,
             "triage": self.triage,
-            "decisions": self.decisions,
             "created_at": self.created_at,
         }
 
@@ -112,20 +107,16 @@ async def list_pending() -> list[Approval]:
     return [_row(r) for r in rows]
 
 
-async def claim(approval_id: str, decisions: list[dict]) -> Approval | None:
+async def claim(approval_id: str) -> Approval | None:
     """Take an approval for one rep. The UPDATE ... WHERE is atomic, so when two
-    reps decide at the same moment exactly one gets the row back. A decision that
-    was already handed to the agent is kept (COALESCE): it can't be changed after
-    the fact, only finished."""
+    reps decide at the same moment exactly one gets the row back."""
     rows = await fetch_all(
         f"""
-        UPDATE approval SET status = 'processing', claimed_at = now(),
-                            claim_token = gen_random_uuid()::text,
-                            decisions = COALESCE(decisions, %s)
+        UPDATE approval SET status = 'processing', claimed_at = now(), claim_token = gen_random_uuid()::text
         WHERE approval_id = %s AND {OPEN}
         RETURNING {COLUMNS}
         """,
-        (Jsonb(decisions), approval_id),
+        (approval_id,),
     )
     return _row(rows[0]) if rows else None
 
@@ -138,12 +129,10 @@ async def finish(claim: Approval, status: str = "resolved") -> None:
     )
 
 
-async def release(claim: Approval, keep_decision: bool = False) -> None:
-    """Hand a claimed approval back. Without ``keep_decision`` the decision is
-    dropped too (it never reached the agent, e.g. the chat was busy)."""
+async def release(claim: Approval) -> None:
+    """Hand a claimed approval back, unanswered (its decision never reached the agent)."""
     await fetch_all(
-        "UPDATE approval SET status = 'pending', claimed_at = NULL, "
-        "decisions = CASE WHEN %s THEN decisions END "
+        "UPDATE approval SET status = 'pending', claimed_at = NULL "
         "WHERE approval_id = %s AND status = 'processing' AND claim_token = %s RETURNING 1",
-        (keep_decision, claim.approval_id, claim.claim_token),
+        (claim.approval_id, claim.claim_token),
     )

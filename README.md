@@ -261,6 +261,9 @@ uv run python -m music_support.mcp_tickets
 
 This is a teaching app. These are known and left as they are:
 
+- **An approved action that breaks off is not retried.** If the server fails after a rep
+  decided but before the refund or email ran, the approval is marked `failed`, the
+  assistant tells the customer it didn't go through, and they can ask again.
 - **Image checks are structural.** Uploads must be complete PNG, JPEG or WebP files of
   3 MB or less, but they are not decoded. A crafted file can pass and then be rejected
   by the model provider. Add a real decoder (for example Pillow) to change that.

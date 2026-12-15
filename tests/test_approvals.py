@@ -70,9 +70,9 @@ async def test_store_claim_is_exclusive_and_leases_expire(threads):
     )
     assert created
     assert approval.approval_id in {a.approval_id for a in await approvals.list_pending()}
-    first = await approvals.claim(approval.approval_id, [{"type": "approve"}])
+    first = await approvals.claim(approval.approval_id)
     assert first is not None
-    assert await approvals.claim(approval.approval_id, [{"type": "approve"}]) is None  # a second rep loses
+    assert await approvals.claim(approval.approval_id) is None  # a second rep loses
     assert approval.approval_id not in {a.approval_id for a in await approvals.list_pending()}
 
     # The rep's server died mid-decision: once the lease is over, it is open again.
@@ -80,7 +80,7 @@ async def test_store_claim_is_exclusive_and_leases_expire(threads):
         "UPDATE approval SET claimed_at = now() - interval '1 hour' WHERE approval_id = %s RETURNING 1",
         (approval.approval_id,),
     )
-    second = await approvals.claim(approval.approval_id, [{"type": "approve"}])
+    second = await approvals.claim(approval.approval_id)
     assert second is not None and second.claim_token != first.claim_token
 
     # The first rep's server wakes up late: its finish/release must not touch the new claim.
@@ -266,12 +266,13 @@ async def test_history_never_says_idle_before_the_reply_is_saved():
 
 
 @needs_postgres
-async def test_decision_whose_action_never_ran_is_finished_not_lost(invoice, threads, monkeypatch):
+async def test_action_that_breaks_off_is_marked_failed_and_the_chat_goes_on(invoice, threads, monkeypatch):
+    from music_support.api.turns import ACTION_NOT_COMPLETED
     from music_support.tools import actions
 
     app = make_app(
         tool_call("send_email", {"subject": SUBJECT, "body": "Hi"}),
-        "Your confirmation is queued.",
+        "Sorry, that didn't go through. Want me to try again?",
         use_database=True,
     )
     async with running(app) as customer, running(app) as rep:
@@ -281,34 +282,28 @@ async def test_decision_whose_action_never_ran_is_finished_not_lost(invoice, thr
         threads.append(thread)
         [pending] = await pending_for(rep, thread)
 
-        # The approval is accepted, then the run dies inside the tool (a crash or a
-        # cancelled request): the pause is gone but no email was queued.
-        real_pool = actions.get_pool
-
+        # The rep approves, then the run dies inside the tool: the pause is gone but
+        # nothing was queued. That must not count as done.
         def crash():
-            raise RuntimeError("worker died")
+            raise RuntimeError("database went away")
 
         monkeypatch.setattr(actions, "get_pool", crash)
         approve = {"decisions": [{"type": "approve"}]}
-        with pytest.raises(RuntimeError, match="worker died"):
-            await rep.post(f"/api/staff/approvals/{pending['approval_id']}", json=approve)
-        monkeypatch.setattr(actions, "get_pool", real_pool)
+        failed = await rep.post(f"/api/staff/approvals/{pending['approval_id']}", json=approve)
+        monkeypatch.undo()
+        assert failed.status_code == 502
+        assert (await approvals.get(pending["approval_id"])).status == "failed"
+        assert await pending_for(rep, thread) == []
 
-        # Not marked done: it is open again, with the accepted decision kept.
-        [reopened] = await pending_for(rep, thread)
-        assert reopened["approval_id"] == pending["approval_id"]
-        assert reopened["decisions"] == [{"type": "approve"}]
-        # The customer's chat stays locked meanwhile.
-        assert (await customer.get(f"/api/chat/{thread}/history")).json()["status"] == "pending_approval"
-        hello = await customer.post("/api/chat", json={"message": "hello?", "thread_id": thread})
-        assert hello.status_code == 409
-
-        # A rep finishes it. Even a different choice can't undo the accepted approve.
-        reject = {"decisions": [{"type": "reject", "message": "changed my mind"}]}
-        done = await rep.post(f"/api/staff/approvals/{pending['approval_id']}", json=reject)
-        assert done.json()["reply"] == "Your confirmation is queued."
+        # The chat is not stuck: the next message goes through, and the model is told
+        # the action didn't complete, so it can say so.
         assert (await customer.get(f"/api/chat/{thread}/history")).json()["status"] == "idle"
-    assert len(await fetch_all("SELECT 1 FROM outbox_email WHERE subject = %s", (SUBJECT,))) == 1
+        reply = await customer.post("/api/chat", json={"message": "Did it work?", "thread_id": thread})
+        assert reply.json()["reply"].startswith("Sorry")
+        state = await app.state.agent.aget_state({"configurable": {"thread_id": pending["thread_key"]}})
+        [result] = [m for m in state.values["messages"] if m.type == "tool"]
+        assert result.text == ACTION_NOT_COMPLETED
+    assert await fetch_all("SELECT 1 FROM outbox_email WHERE subject = %s", (SUBJECT,)) == []
 
 
 async def test_thread_lock_is_renewed_while_the_run_goes_on(fake_redis, monkeypatch):

@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
+from langchain.messages import AIMessage, ToolMessage
 from redis.asyncio import Redis
 
 from music_support.agent.context import SupportContext
@@ -76,11 +77,19 @@ async def run_turn(
     return TurnResult(reply=result["messages"][-1].text, pending_approval=False, **common)
 
 
-async def is_paused(agent: Any, thread_key: str) -> bool:
-    """True while the graph has steps left: waiting for a rep, or a run that
-    stopped part-way (e.g. a crash after a rep approved, before the tool ran).
-    Only meaningful under the thread lock, when no run is in progress."""
-    return bool((await agent.aget_state(config_for(thread_key))).next)
+# Told to the model for an action whose run broke off, so it can say so.
+ACTION_NOT_COMPLETED = "This action did not complete. Nothing was done; the customer can ask again."
+
+
+def close_unanswered_actions(messages: list) -> list[ToolMessage]:
+    """Results for tool calls that never got one (the run died mid-action).
+
+    Every tool call must be followed by its result, or the provider rejects the
+    whole conversation. Sent before the customer's next message."""
+    answered = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}
+    last_ai = next((m for m in reversed(messages) if isinstance(m, AIMessage)), None)
+    calls = last_ai.tool_calls if last_ai else []
+    return [ToolMessage(ACTION_NOT_COMPLETED, tool_call_id=c["id"]) for c in calls if c["id"] not in answered]
 
 
 def thread_status(state: Any, busy: bool) -> ThreadStatus:
@@ -90,8 +99,4 @@ def thread_status(state: Any, busy: bool) -> ThreadStatus:
     could finish in between and the page would stop polling one message short."""
     if state.interrupts:
         return "pending_approval"
-    if busy:
-        return "processing"
-    # Steps left but nobody running them: a rep's decision was accepted but the run
-    # stopped before it finished. It is back in the staff queue to be finished.
-    return "pending_approval" if state.next else "idle"
+    return "processing" if busy else "idle"

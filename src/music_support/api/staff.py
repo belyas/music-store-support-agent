@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import suppress
 from typing import Any, Literal
@@ -19,6 +20,8 @@ from music_support.db import approvals
 from music_support.redis_ops import approvals as notify
 from music_support.redis_ops import sessions
 from music_support.redis_ops.thread_lock import ThreadBusy, thread_lock
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/staff", tags=["staff"])
 
@@ -82,35 +85,36 @@ async def decide(approval_id: str, body: DecisionRequest, request: Request, rep:
         raise HTTPException(status_code=422, detail=f"Expected {len(approval.actions)} decisions.")
     decisions = [to_resume(d, a) for d, a in zip(body.decisions, approval.actions, strict=True)]
 
-    claimed = await approvals.claim(approval_id, decisions)
+    claimed = await approvals.claim(approval_id)
     if claimed is None:
         raise HTTPException(status_code=409, detail="Another rep already handled this request.")
     key = approval.thread_key
     try:
         async with thread_lock(redis, key):
             state = await agent.aget_state(config_for(key))
-            if approval.interrupt_ids <= {i.id for i in state.interrupts}:
-                # The normal case: answer exactly the pause this approval was made for.
-                agent_input: Any = resume_command(approval, claimed.decisions)
-            elif approval.decisions is not None and state.next and not state.interrupts:
-                # A decision was already accepted and the run stopped before the action
-                # finished. Run the remaining steps; the stored decision stands.
-                agent_input = None
-            else:
+            if not approval.interrupt_ids <= {i.id for i in state.interrupts}:
                 # The pause this approval was made for is gone (already decided). Never
                 # apply the decision to whatever the thread is waiting on now.
                 await approvals.finish(claimed, "stale")
                 await notify.publish(redis, "resolved", approval.to_dict())
                 raise HTTPException(status_code=409, detail="This request is out of date.")
             # Resume as the customer, so the refund tool acts on their account, not the rep's.
-            turn = await run_turn(agent, redis, agent_input, key, approval.support_context)
+            turn = await run_turn(
+                agent, redis, resume_command(approval, decisions), key, approval.support_context
+            )
     except ThreadBusy:
         await approvals.release(claimed)
         raise HTTPException(status_code=409, detail="That chat is busy, try again in a moment.") from None
     except HTTPException:
         raise
-    except BaseException:
-        # Also on cancellation (client gone, server shutting down).
+    except Exception:
+        logger.exception("Resuming approval %s failed", approval_id)
+        await _recover(agent, claimed)
+        await notify.publish(redis, "resolved", approval.to_dict())
+        raise HTTPException(
+            status_code=502, detail="The action failed and did not complete. The customer can ask again."
+        ) from None
+    except BaseException:  # cancelled: client gone or server shutting down
         await asyncio.shield(_recover(agent, claimed))
         raise
     await approvals.finish(claimed)
@@ -119,17 +123,16 @@ async def decide(approval_id: str, body: DecisionRequest, request: Request, rep:
 
 
 async def _recover(agent: Any, claim: approvals.Approval) -> None:
-    """Settle an approval whose run failed part-way. A missing pause doesn't mean
-    the action ran: LangGraph consumes the interrupt *before* the tool executes."""
+    """Settle an approval whose run broke off. If its pause is still there the
+    decision never got in: hand it back. Otherwise the run died somewhere after the
+    decision (LangGraph drops the pause *before* the tool runs), so whether the
+    action happened is unknown: mark it failed. The customer's next message closes
+    the unanswered action (api/turns.py) and they can ask again."""
     state = await agent.aget_state(config_for(claim.thread_key))
     if claim.interrupt_ids <= {i.id for i in state.interrupts}:
-        await approvals.release(claim)  # the decision never got in
-    elif state.next:
-        # The decision got in but the run didn't finish: reopen it with the decision
-        # kept, so the next submit finishes the run instead of deciding again.
-        await approvals.release(claim, keep_decision=True)
+        await approvals.release(claim)
     else:
-        await approvals.finish(claim)
+        await approvals.finish(claim, "failed")
 
 
 @router.get("/events")

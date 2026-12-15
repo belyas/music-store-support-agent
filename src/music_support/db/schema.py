@@ -50,7 +50,7 @@ APP_SCHEMA = [
         context     jsonb NOT NULL,  -- the customer's SupportContext, to resume as them
         triage      jsonb,
         status      text NOT NULL DEFAULT 'pending'
-                    CHECK (status IN ('pending', 'processing', 'resolved', 'stale')),
+                    CHECK (status IN ('pending', 'processing', 'resolved', 'stale', 'failed')),
         claimed_at  timestamptz,
         created_at  timestamptz NOT NULL DEFAULT now(),
         resolved_at timestamptz
@@ -67,14 +67,13 @@ APP_SCHEMA = [
     )
     """,
     # Added after the first release; IF NOT EXISTS upgrades existing databases.
-    # The decision a rep made, kept until the action it allows has really run.
-    "ALTER TABLE approval ADD COLUMN IF NOT EXISTS decisions jsonb",
+    # 'failed' was added later: recreate the status check so older databases allow it.
+    "ALTER TABLE approval DROP CONSTRAINT IF EXISTS approval_status_check",
+    "ALTER TABLE approval ADD CONSTRAINT approval_status_check"
+    " CHECK (status IN ('pending', 'processing', 'resolved', 'stale', 'failed'))",
     "ALTER TABLE approval ADD COLUMN IF NOT EXISTS claim_token text",
     # The pause an approval answers, as one value: makes creating it idempotent.
     "ALTER TABLE approval ADD COLUMN IF NOT EXISTS interrupt_key text UNIQUE",
-    # One email per tool call: if a run is retried after a crash, the same call
-    # can't queue the same email twice.
-    "ALTER TABLE outbox_email ADD COLUMN IF NOT EXISTS tool_call_id text UNIQUE",
 ]
 
 
