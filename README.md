@@ -1,8 +1,11 @@
 <p align="center">
   <img src="assets/banner.svg" alt="Music Store Support Agent: a support chat where a refund for a double charge waits for staff approval" width="100%">
+  [M8ven Score](https://m8ven.ai/badge/mcp/belyas-music-store-support-agent-w7d4hj?v=211b4462412b3f39e9ee9533c9f21d61)
 </p>
 
 # Music Store Support Agent
+
+[![M8ven Score](https://m8ven.ai/badge/mcp/belyas-music-store-support-agent-w7d4hj?v=211b4462412b3f39e9ee9533c9f21d61)](https://m8ven.ai/mcp/belyas-music-store-support-agent-w7d4hj?s=readme)
 
 A customer support agent for **Chinook Music**, an online store that sells digital tracks
 and albums. Customers chat with **Riff**, the assistant. Riff answers catalog questions,
