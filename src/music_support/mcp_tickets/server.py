@@ -17,6 +17,7 @@ from typing import Literal
 
 import psycopg
 from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
 from psycopg.rows import dict_row
 
 from music_support.db.schema import APP_SCHEMA
@@ -24,6 +25,10 @@ from music_support.db.schema import APP_SCHEMA
 mcp = FastMCP("tickets", log_level="WARNING")  # keep stderr quiet; the app logs requests
 
 Urgency = Literal["low", "medium", "high"]
+
+# Required by OpenAI's MCP directory. All tools only touch our own DB, so openWorld is False.
+WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
+READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 
 
 def connect() -> psycopg.Connection:
@@ -54,7 +59,7 @@ def _owner_filter(customer_id: int | None, thread_id: str | None) -> tuple[str, 
     return "customer_id IS NULL AND thread_id = %(thread_id)s", {"thread_id": thread_id}
 
 
-@mcp.tool()
+@mcp.tool(annotations=WRITE)
 def create_ticket(
     subject: str,
     details: str,
@@ -76,7 +81,7 @@ def create_ticket(
     return dict(row)
 
 
-@mcp.tool()
+@mcp.tool(annotations=WRITE)
 def add_ticket_note(
     ticket_id: int, note: str, customer_id: int | None = None, thread_id: str | None = None
 ) -> dict:
@@ -97,7 +102,7 @@ def add_ticket_note(
     return {"ok": True, "note_id": row["note_id"]} if row else {"error": f"Ticket {ticket_id} not found."}
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def list_my_tickets(customer_id: int | None = None, thread_id: str | None = None) -> list[dict]:
     """List the customer's support tickets, newest first."""
     where, params = _owner_filter(customer_id, thread_id)
