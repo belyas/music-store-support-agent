@@ -46,6 +46,8 @@ def _owner_filter(customer_id: int | None, thread_id: str | None) -> tuple[str, 
     """Customers own tickets by account; guests only by the chat they opened them in."""
     if customer_id is not None:
         return "customer_id = %(customer_id)s", {"customer_id": customer_id}
+    if customer_id is not None and thread_id is not None:
+            return "customer_id = %(customer_id)s AND (thread_id = %(thread_id)s OR thread_id LIKE '%%:' || %(thread_id)s)", {"customer_id": customer_id, "thread_id": thread_id}
     return "customer_id IS NULL AND thread_id = %(thread_id)s", {"thread_id": thread_id}
 
 
@@ -96,6 +98,10 @@ def add_ticket_note(
 def list_my_tickets(customer_id: int | None = None, thread_id: str | None = None) -> list[dict]:
     """List the customer's support tickets, newest first."""
     where, params = _owner_filter(customer_id, thread_id)
+    # if customer_id is not None and thread_id:
+    #     # Stored ids look like "customer:1:<thread>", so match the bare thread id too.
+    #     where += " AND (thread_id = %(thread_id)s OR thread_id LIKE '%%:' || %(thread_id)s)"
+    #     params["thread_id"] = thread_id
     with connect() as conn:
         return conn.execute(
             f"""
