@@ -126,3 +126,17 @@ async def check_lifecycle(ticket_tools, thread: str):
         ticket_tools, other, thread, "add_ticket_note", {"ticket_id": created["ticket_id"], "note": "hi"}
     )
     assert denied == {"error": f"Ticket {created['ticket_id']} not found."}
+
+
+def test_owner_filter_matches_prefixed_thread_for_signed_in_customer():
+    from music_support.mcp_tickets.server import _owner_filter
+
+    where, params = _owner_filter(1, "t-1")
+    assert "thread_id LIKE '%%:' || %(thread_id)s" in where
+    assert params == {"customer_id": 1, "thread_id": "t-1"}
+
+    assert _owner_filter(1, None) == ("customer_id = %(customer_id)s", {"customer_id": 1})
+    assert _owner_filter(None, "t-1") == (
+        "customer_id IS NULL AND thread_id = %(thread_id)s",
+        {"thread_id": "t-1"},
+    )

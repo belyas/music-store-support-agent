@@ -44,10 +44,13 @@ def ensure_schema() -> None:
 
 def _owner_filter(customer_id: int | None, thread_id: str | None) -> tuple[str, dict]:
     """Customers own tickets by account; guests only by the chat they opened them in."""
+    if customer_id is not None and thread_id is not None:
+        return (
+            "customer_id = %(customer_id)s AND (thread_id = %(thread_id)s OR thread_id LIKE '%%:' || %(thread_id)s)",
+            {"customer_id": customer_id, "thread_id": thread_id},
+        )
     if customer_id is not None:
         return "customer_id = %(customer_id)s", {"customer_id": customer_id}
-    if customer_id is not None and thread_id is not None:
-            return "customer_id = %(customer_id)s AND (thread_id = %(thread_id)s OR thread_id LIKE '%%:' || %(thread_id)s)", {"customer_id": customer_id, "thread_id": thread_id}
     return "customer_id IS NULL AND thread_id = %(thread_id)s", {"thread_id": thread_id}
 
 
